@@ -1,0 +1,137 @@
+/* Colours, type and spacing come from the SuspectCrow design system (obsidian theme). */
+:root {
+  color-scheme: dark;
+  --ground: #141413;
+  --ground-deep: #0a0a09;
+  --surface: #1c1c1b;
+  --surface-raised: #262624;
+  --edge: #3a3a37;
+  --edge-strong: #7d7a70;
+  --ink: #e8e3d8;
+  --ink-muted: #a09b8e;
+  --azure: #0085ff;
+  --azure-text: #4da8ff;
+  --on-azure: #0a0a09;
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --body: Barlow, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", Consolas, monospace;
+}
+
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 24px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.6 var(--body); }
+img, svg { display: block; max-width: 100%; }
+h1, h2, h3, h4, p, dl, dd { margin: 0; }
+a { color: var(--azure-text); }
+a:hover { color: var(--ink); }
+:focus-visible { outline: 2px solid var(--azure-text); outline-offset: 4px; }
+
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: 24px; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 24px; top: 8px; padding: 12px 16px; background: var(--ink); color: var(--ground); z-index: 1; }
+
+/* Header and footer */
+.head { padding-block: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
+.brand { display: flex; align-items: center; gap: 12px; min-height: 48px; color: var(--ink); text-decoration: none; font: 700 26px/1 var(--display); }
+.brand img { width: 52px; height: 52px; object-fit: contain; }
+.head nav, .social { display: flex; flex-wrap: wrap; gap: 0 28px; }
+.head nav a, .social a { display: flex; align-items: center; min-height: 44px; color: var(--ink); font-size: 15px; text-decoration: none; }
+.head nav a { font-weight: 600; }
+.head nav a:hover, .social a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.head nav a.lang { color: var(--ink-muted); }
+.foot { background: var(--ground-deep); color: var(--ink-muted); font-size: 15px; }
+.foot .wrap { padding-block: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 32px; }
+
+/* Shared type */
+.poster { font: 700 clamp(60px, 10vw, 132px)/0.92 var(--display); letter-spacing: -0.01em; }
+.poster span { display: block; }
+.poster .thin { font-weight: 400; }
+[lang="tr"] .poster { line-height: 1.08; } /* room for the dots on capital I and O */
+.btns { display: flex; flex-wrap: wrap; gap: 16px; }
+.btn { display: inline-flex; align-items: center; min-height: 48px; padding: 0 24px; border: 1px solid var(--edge-strong); color: var(--ink); font-weight: 600; text-decoration: none; }
+.btn:hover { border-color: var(--ink); }
+.btn.primary { background: var(--azure); border-color: var(--azure); color: var(--on-azure); }
+.btn.primary:hover { background: var(--azure-text); border-color: var(--azure-text); }
+.more { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+
+/* Home */
+.feathers { width: 100%; height: clamp(120px, 33.6vw, 430px); }
+.hero { padding-block: 32px 88px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 32px 64px; }
+.hero > div { flex: 1 1 320px; max-width: 420px; display: flex; flex-direction: column; gap: 24px; }
+.hero p { font-size: 20px; line-height: 1.5; }
+
+.projects { background: var(--surface); }
+.projects .wrap { padding-block: 88px; }
+.projects h2 { margin-bottom: 40px; font: 700 clamp(40px, 5vw, 56px)/1 var(--display); }
+.feature { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); background: var(--ground); }
+.feature img { width: 100%; height: auto; align-self: center; }
+.feature div { padding: 32px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 16px; }
+.feature h3 { font: 700 40px/1 var(--display); }
+.feature p { font-size: 18px; line-height: 1.55; }
+.feature .state { color: var(--ink-muted); font-size: 16px; }
+.list { margin-top: 56px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 0 64px; }
+.list article { padding-block: 32px; border-top: 1px solid var(--edge); display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.list h3 { font: 600 34px/1.1 var(--display); }
+.list p { max-width: 54ch; }
+
+.about { padding-block: 96px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 48px 64px; }
+.about > div { display: flex; flex-direction: column; justify-content: space-between; gap: 48px; }
+.about .poster { font-size: clamp(52px, 7vw, 88px); }
+.about dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 32px; }
+.about dt { color: var(--ink-muted); }
+.about dd { font-weight: 500; }
+.about .story { justify-content: flex-start; gap: 20px; font-size: 18px; }
+
+.contact { background: var(--azure); color: var(--on-azure); }
+.contact :focus-visible { outline-color: var(--on-azure); }
+.contact .wrap { padding-block: 80px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 40px 64px; }
+.contact .poster { font-size: clamp(60px, 9vw, 112px); }
+.contact .wrap > div { flex: 1 1 320px; max-width: 520px; display: flex; flex-direction: column; gap: 20px; }
+.contact p { font-size: 20px; line-height: 1.5; font-weight: 500; }
+.contact .btn { border: 2px solid var(--on-azure); color: var(--on-azure); }
+.contact .btn:hover { background: var(--on-azure); color: var(--ink); }
+.contact .btn.primary { background: var(--on-azure); color: var(--ink); }
+.contact .btn.primary:hover { background: var(--surface-raised); }
+
+/* Project documentation */
+.doc { padding-block: 40px 96px; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 48px 64px; align-items: start; }
+.doc header { grid-column: 1 / -1; padding-bottom: 32px; border-bottom: 1px solid var(--edge); }
+.doc h1 { margin-top: 8px; font: 700 clamp(48px, 7vw, 88px)/0.95 var(--display); letter-spacing: -0.01em; }
+.doc header p { margin-top: 16px; max-width: 60ch; font-size: 20px; line-height: 1.5; }
+.toc { position: sticky; top: 24px; }
+.toc h2 { font: 600 24px/1.15 var(--display); }
+.toc ol { margin: 12px 0 0; padding: 0; list-style: none; }
+.toc a { display: flex; align-items: center; min-height: 36px; color: var(--ink-muted); text-decoration: none; }
+.toc a:hover { color: var(--ink); }
+.text > * + * { margin-top: 20px; }
+.text h2 { margin-top: 72px; font: 700 40px/1.05 var(--display); }
+.text h2:first-of-type { margin-top: 32px; }
+.text h3 { margin-top: 44px; font: 600 28px/1.15 var(--display); }
+.text h4 { margin-top: 32px; font: 600 18px/1.3 var(--body); }
+.text p, .text li { max-width: 74ch; }
+.text ul, .text ol { padding-left: 22px; }
+.text li + li { margin-top: 6px; }
+.text code { font: 0.875em/1.5 var(--mono); background: var(--surface-raised); padding: 2px 5px; overflow-wrap: anywhere; }
+.text pre { margin-bottom: 0; padding: 20px; background: var(--ground-deep); overflow-x: auto; font: 14px/1.55 var(--mono); tab-size: 4; }
+/* Box-drawing characters are not in the web font, so a diagram uses one local font. */
+.text pre.diagram { font-family: Consolas, Menlo, "DejaVu Sans Mono", monospace; line-height: 1.35; }
+.text pre code { background: none; padding: 0; overflow-wrap: normal; }
+.text blockquote { margin-inline: 0; padding: 16px 20px; background: var(--surface); }
+.text blockquote > * + * { margin-top: 12px; }
+.text cite { font-style: normal; }
+.scroll { overflow-x: auto; }
+.text table { width: 100%; min-width: 560px; border-collapse: collapse; }
+.text th, .text td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--edge); text-align: left; vertical-align: top; }
+.text th { color: var(--ink-muted); font-weight: 600; }
+.text td code { overflow-wrap: normal; }
+
+/* Not found */
+.lost { min-height: 60vh; padding-block: 96px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 32px; }
+
+@media (max-width: 900px) {
+  .doc { grid-template-columns: minmax(0, 1fr); }
+  .toc { position: static; grid-row: 2; }
+}
+@media (max-width: 420px) {
+  [lang="tr"] .poster { font-size: 50px; }
+}

@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crow Mission System | SuspectCrow</title>
+<meta name="description" content="Quests as data assets, ready for multiplayer. Objectives follow Gameplay Tags, and a new mission needs no C++.">
+<meta name="theme-color" content="#141413">
+<link rel="canonical" href="https://suspectcrow.github.io/projects/crow-mission-system/">
+<meta property="og:title" content="Crow Mission System">
+<meta property="og:description" content="Quests as data assets, ready for multiplayer. Objectives follow Gameplay Tags, and a new mission needs no C++.">
+<meta property="og:url" content="https://suspectcrow.github.io/projects/crow-mission-system/">
+<meta property="og:image" content="https://suspectcrow.github.io/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/img/icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono&display=swap">
+<link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap head">
+  <a class="brand" href="/"><img src="/img/logo.png" alt="" width="52" height="52">SuspectCrow</a>
+  <nav aria-label="Main">
+    <a href="/#projects">Projects</a>
+    <a href="/#about">About</a>
+    <a href="/#contact">Contact</a>
+    <a class="lang" href="/tr/" lang="tr" hreflang="tr">Türkçe</a>
+  </nav>
+</header>
+
+<main class="wrap doc" id="main">
+<header>
+  <a class="more" href="/#projects">All projects</a>
+  <h1>Crow Mission System</h1>
+  <p>Quests as data assets, ready for multiplayer. Objectives follow Gameplay Tags, and a new mission needs no C++.</p>
+</header>
+<article class="text">
+<p><strong>Module:</strong> <code>CrowMissionSystem</code> | <strong>Engine:</strong> Unreal Engine 5.6 | <strong>© 2025 SuspectCrow</strong></p>
+<h2 id="1-overview">1. Overview</h2>
+<p>The Crow Mission System is a <strong>data-driven, multiplayer-ready quest framework</strong> for Unreal Engine 5. It lets you define missions as data assets with zero per-mission C++ code, track objective progress via Gameplay Tags, grant rewards on completion, and react to every lifecycle event through Blueprint-assignable delegates.</p>
+<h3 id="design-goals">Design Goals</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Goal</th><th>How the System Achieves It</th></tr></thead><tbody><tr><td><strong>No per-mission code</strong></td><td>All static data (objectives, rewards, flags) lives in <code>USCMissionDefinition</code> data assets. Runtime state is owned by <code>USCMissionsComponent</code></td></tr><tr><td><strong>Gameplay Tag–driven objectives</strong></td><td>Progress is reported by broadcasting a tag + value. The component&#8217;s internal lookup routes the update to every matching active objective automatically</td></tr><tr><td><strong>Multiplayer-safe</strong></td><td><code>MissionInstances</code> replicates to the owning client only. All mutations are authority-guarded. Client-initiated actions (add, pin) go through server RPCs</td></tr><tr><td><strong>Sequential &amp; parallel objectives</strong></td><td>The <code>bIsSequential</code> flag makes the component enforce a strict order; without it all objectives accept updates simultaneously</td></tr><tr><td><strong>Extensible rewards</strong></td><td><code>USCMissionReward</code> is an abstract, instanced UObject — subclass it in C++ or Blueprint to add any reward type without touching the system</td></tr><tr><td><strong>Director pattern</strong></td><td>Complex, stateful mission logic lives in a <code>ASCMissionDirector</code> subclass, keeping the component lean and the logic scene-contextual</td></tr><tr><td><strong>Save-ready</strong></td><td><code>SaveGame</code> is set on all persistent properties. Two functions handle full round-trip serialization</td></tr></tbody></table></div>
+<h2 id="2-architecture">2. Architecture</h2>
+<p>The system separates <strong>static data</strong> (what a mission is) from <strong>runtime state</strong> (how far along it is) and routes all mutations through an authority-guarded component.</p>
+<pre class="diagram">┌─────────────────────────────────────────────────────────┐
+│                  PlayerController / Pawn                │
+│                                                         │
+│  ┌───────────────────────────────────────────────────┐  │
+│  │              USCMissionsComponent                 │  │
+│  │                                                   │  │
+│  │  MissionInstances[]  ◄──── replicated (OwnerOnly) │  │
+│  │  ActiveObjectiveLookup  (TMap tag → indices)      │  │
+│  │                                                   │  │
+│  │  AddMission(Definition) ─────────────────────────►│──┼──► FSCMissionInstance created
+│  │  ReportObjectiveUpdate(Tag, Value) ───────────────►│──┼──► lookup → increment progress
+│  │  CancelMission(Index) ────────────────────────────►│──┼──► status = Cancelled
+│  └───────────────────────────────────────────────────┘  │
+│                                                         │
+└─────────────────────────────────────────────────────────┘
+          │ reads static data                  │ spawns / initializes
+          ▼                                    ▼
+  USCMissionDefinition              ASCMissionDirector
+  (PrimaryDataAsset)                (AInfo subclass)
+  ├─ MissionID (tag)                ├─ InitializeDirector()
+  ├─ Objectives[]                   ├─ OnDirectorInitialized (BP event)
+  ├─ Rewards[] (instanced)          └─ CleanupTrackedActors()
+  └─ QuestsToAddAfterComplete[]
+          │
+          │ on completion
+          ▼
+  USCMissionReward (abstract)
+  └─ GiveReward(Instigator)</pre>
+<h3 id="interaction-with-world-actors">Interaction with World Actors</h3>
+<pre class="diagram">World Actor (NPC, trigger, etc.)
+  │  implements
+  ▼
+ISCMissionInterface
+  └─ AssignObjective(Definition, Tag, Director)
+  └─ RevokeObjective()
+  └─ CanAssignObjective()</pre>
+<p>The <code>ASCMissionDirector</code> is the primary consumer of <code>ISCMissionInterface</code>. It decides which world actors receive which objective assignment and calls <code>AssignObjective</code> on them, giving them everything they need to fire <code>ReportObjectiveUpdate</code> back on the component.</p>
+<h2 id="3-quick-start">3. Quick Start</h2>
+<h3 id="step-1-add-uscmissionscomponent-to-your-actor">Step 1 — Add USCMissionsComponent to Your Actor</h3>
+<blockquote><p><strong>Recommendation:</strong> Add the component to your <code>PlayerState</code> or <code>APlayerController</code> so it persists across pawn respawns. The component can live on any <code>AActor</code> that has authority over the player&#8217;s progression.</p></blockquote>
+<pre>// MyPlayerState.h
+#include "Components/SCMissionsComponent.h"
+
+UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+TObjectPtr&lt;USCMissionsComponent&gt; MissionsComponent;</pre>
+<pre>// MyPlayerState.cpp — constructor
+MissionsComponent = CreateDefaultSubobject&lt;USCMissionsComponent&gt;(TEXT("MissionsComponent"));</pre>
+<h3 id="step-2-create-a-uscmissiondefinition-data-asset">Step 2 — Create a USCMissionDefinition Data Asset</h3>
+<p>In the Content Browser: <strong>Right-click → Miscellaneous → Data Asset → USCMissionDefinition</strong></p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Field</th><th>Example Value</th></tr></thead><tbody><tr><td><code>MissionID</code></td><td><code>SC.Mission.DeliverPackage</code></td></tr><tr><td><code>MissionTitle</code></td><td><code>"Special Delivery"</code></td></tr><tr><td><code>bIsSequential</code></td><td><code>true</code></td></tr><tr><td><code>MissionDirectorClass</code></td><td><code>BP_DeliverPackageDirector</code> (optional)</td></tr></tbody></table></div>
+<p>Add at least one entry to <code>Objectives</code>:</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Field</th><th>Example</th></tr></thead><tbody><tr><td><code>ObjectiveTag</code></td><td><code>SC.Objective.Deliver.Package</code></td></tr><tr><td><code>RequiredValue</code></td><td><code>1</code></td></tr><tr><td><code>IntroductionText</code></td><td><code>"Bring the package to the drop-off point."</code></td></tr></tbody></table></div>
+<blockquote><p><strong>Data Validation:</strong> The editor will refuse to save a <code>USCMissionDefinition</code> with no <code>MissionID</code>, no objectives, or any objective with a zero/negative <code>RequiredValue</code> that is not marked <code>bIsInfinite</code>.</p></blockquote>
+<h3 id="step-3-add-a-mission-at-runtime">Step 3 — Add a Mission at Runtime</h3>
+<pre>// From an interaction system, quest giver NPC, etc.
+USCMissionsComponent* Missions = USCMissionSystemHelper::GetMissionsComponent(PlayerActor);
+if (Missions)
+{
+    int32 NewIndex = Missions-&gt;AddMission(DeliverPackageDefinition);
+}</pre>
+<p><strong>Blueprint:</strong> Call <code>Add Mission</code> on the component and cache the returned index.</p>
+<h3 id="step-4-report-objective-progress">Step 4 — Report Objective Progress</h3>
+<p>Anywhere that a relevant game event occurs, call <code>ReportObjectiveUpdate</code> with the matching tag and the amount of progress made:</p>
+<pre>// Called when the player interacts with the drop-off point:
+MissionsComponent-&gt;ReportObjectiveUpdate(
+    FGameplayTag::RequestGameplayTag(TEXT("SC.Objective.Deliver.Package")),
+    1
+);</pre>
+<p>The system automatically:</p>
+<ul>
+<li>Looks up every active mission that has this objective tag</li>
+<li>Increments the progress counter</li>
+<li>Marks the objective complete when <code>CurrentValue &gt;= RequiredValue</code></li>
+<li>Advances the sequence index (if the mission is sequential)</li>
+<li>Grants rewards and chains follow-up missions when all objectives are done</li>
+</ul>
+<h3 id="step-5-react-to-events-in-blueprint">Step 5 — React to Events in Blueprint</h3>
+<pre class="diagram">BeginPlay
+  └── GetPlayerState → MissionsComponent
+        ├── Bind OnMissionAdded     → ShowNewMissionUI(MissionIndex)
+        ├── Bind OnObjectiveUpdated → UpdateObjectiveTracker(Tag, Handle)
+        └── Bind OnMissionCompleted → PlayCompletionCinematic(MissionIndex)</pre>
+<h2 id="4-core-classes-types">4. Core Classes &amp; Types</h2>
+<h3 id="41-uscmissiondefinition">4.1 USCMissionDefinition</h3>
+<p><strong>File:</strong> <code>DataAssets/SCMissionDefinition.h</code> | <strong>Base:</strong> <code>UPrimaryDataAsset</code></p>
+<p>The <strong>static blueprint</strong> of a mission. This asset never holds runtime state — one instance is shared by every player who has that mission active simultaneously. All mutable progress lives in <code>FSCMissionInstance</code>.</p>
+<h4 id="core-properties">Core Properties</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>MissionID</code></td><td><code>FGameplayTag</code></td><td>Unique identifier. Used for asset registry search and deduplication. <strong>Required.</strong></td></tr><tr><td><code>MissionTitle</code></td><td><code>FText</code></td><td>Localizable display name shown in the quest log UI.</td></tr><tr><td><code>Description</code></td><td><code>FText</code></td><td>Localizable body text describing the mission&#8217;s context and goals.</td></tr><tr><td><code>Category</code></td><td><code>FGameplayTag</code></td><td>Groups missions by type (e.g., <code>SC.Mission.Category.Main</code>). Defaults to <code>DefaultMissionCategory</code> from settings.</td></tr><tr><td><code>MissionRarity</code></td><td><code>int32</code></td><td>Used for loot tables or mission filtering. Defaults to <code>DefaultMissionRarity</code> from settings.</td></tr><tr><td><code>MinRecommendedLevel</code></td><td><code>int32</code></td><td>Informational — not enforced by the system. Use in your own eligibility checks.</td></tr><tr><td><code>MissionDirectorClass</code></td><td><code>TSubclassOf&lt;ASCMissionDirector&gt;</code></td><td>The director spawned when this mission starts. Leave unset for simple missions that need no scene logic.</td></tr><tr><td><code>AssignableActorClasses</code></td><td><code>TArray&lt;TSubclassOf&lt;AActor&gt;&gt;</code></td><td>Classes the director knows it may call <code>AssignObjective</code> on. Informational — used by your director implementation.</td></tr></tbody></table></div>
+<h4 id="behavior-flags">Behavior Flags</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Default</th><th>Description</th></tr></thead><tbody><tr><td><code>bIsSequential</code></td><td><code>true</code></td><td>If set, objectives must be completed in array order. Progress reports for out-of-order objectives are silently dropped.</td></tr><tr><td><code>bIsCancellable</code></td><td><code>true</code></td><td>Controls whether <code>CancelMission</code> will succeed. Inherits from settings default.</td></tr><tr><td><code>bIsHidden</code></td><td><code>false</code></td><td>Hides the mission from the active quest log. The mission still tracks progress normally.</td></tr><tr><td><code>bPinnedByDefault</code></td><td><code>false</code></td><td>New instances start with <code>bIsPinned = true</code>.</td></tr><tr><td><code>bFailOnInstigatorDeath</code></td><td><code>false</code></td><td>Informational flag. Wire your own death detection to <code>CancelMission</code> when this is set.</td></tr></tbody></table></div>
+<h4 id="chain-reward-properties">Chain &amp; Reward Properties</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>Rewards</code></td><td><code>TArray&lt;USCMissionReward*&gt;</code> (Instanced)</td><td>Rewards granted to the instigator when all objectives complete. Add any number of <code>USCMissionReward</code> subclass instances.</td></tr><tr><td><code>QuestsToAddAfterComplete</code></td><td><code>TArray&lt;USCMissionDefinition*&gt;</code></td><td>Missions automatically added when this one completes. If <code>bAutoAcceptSequentialQuests</code> is enabled in settings, they are immediately set to <code>Active</code>.</td></tr><tr><td><code>Objectives</code></td><td><code>TArray&lt;FSCObjectiveDefinition&gt;</code></td><td>The ordered list of objective definitions. <strong>At least one is required.</strong></td></tr></tbody></table></div>
+<h3 id="42-fscobjjectivedefinition">4.2 FSCObjectiveDefinition</h3>
+<p><strong>File:</strong> <code>DataAssets/SCMissionDefinition.h</code> | <strong>Container:</strong> <code>USCMissionDefinition::Objectives</code></p>
+<p>A single entry in a mission&#8217;s objective list. This is pure static data — it never changes after the asset is saved.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>ObjectiveTag</code></td><td><code>FGameplayTag</code></td><td>The tag this objective listens for. <code>ReportObjectiveUpdate</code> matches against this tag. Must be unique within the mission.</td></tr><tr><td><code>IntroductionText</code></td><td><code>FText</code></td><td>Text displayed when this objective becomes active (sequential unlock or mission start).</td></tr><tr><td><code>RequiredValue</code></td><td><code>int32</code></td><td>Progress units needed to complete the objective. Default: <code>1</code>. Must be <code>&gt;= 1</code> unless <code>bIsInfinite</code> is set.</td></tr><tr><td><code>RelevantLocations</code></td><td><code>FGameplayTagContainer</code></td><td>Location tags broadcast via <code>OnRelevantLocationsUpdated</code> while this objective is active and incomplete. Use for map markers, waypoints, or minimap indicators.</td></tr><tr><td><code>bIsInfinite</code></td><td><code>bool</code></td><td>If <code>true</code>, the objective never formally completes and stays active for the mission&#8217;s entire duration. <code>RequiredValue</code> is ignored. Useful for &#8220;escort&#8221; or &#8220;survive&#8221; objectives.</td></tr></tbody></table></div>
+<h3 id="43-uscmissionscomponent">4.3 USCMissionsComponent</h3>
+<p><strong>File:</strong> <code>Components/SCMissionsComponent.h</code> | <strong>Base:</strong> <code>UActorComponent</code></p>
+<p>The <strong>runtime engine</strong> of the system. It owns the <code>MissionInstances</code> array, enforces authority, manages the objective lookup cache, fires all delegates, and drives replication.</p>
+<h4 id="mission-management-api">Mission Management API</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Authority</th><th>Blueprint</th><th>Description</th></tr></thead><tbody><tr><td><code>AddMission(Definition)</code></td><td>Server</td><td>✅ Callable</td><td>Creates a new <code>FSCMissionInstance</code>, populates objective progresses, fires <code>OnMissionAdded</code>, optionally starts the director. Returns the new mission index or <code>INDEX_NONE</code> on failure.</td></tr><tr><td><code>ActivateMission(Index)</code></td><td>Server</td><td>✅ Callable</td><td>Transitions a <code>NotStarted</code> mission to <code>Active</code>. Use when <code>MarkAsNewMissionActive</code> is <code>false</code> in settings.</td></tr><tr><td><code>CancelMission(Index)</code></td><td>Server</td><td>✅ Callable</td><td>Sets status to <code>Cancelled</code> if <code>bIsCancellable</code> is true. Returns success.</td></tr><tr><td><code>ToggleMissionPin(Index)</code></td><td>Either</td><td>✅ Callable</td><td>Flips <code>bIsPinned</code>. Routes through <code>Server_ToggleMissionPin</code> when called without authority.</td></tr><tr><td><code>ReportObjectiveUpdate(Tag, Value)</code></td><td>Server</td><td>✅ Callable</td><td>The primary progress input. Looks up <code>Tag</code> in <code>ActiveObjectiveLookup</code> and increments all matching active objectives.</td></tr><tr><td><code>StartMissionDirector(Index, Def)</code></td><td>Server</td><td>✅ Callable</td><td>Spawns (or reuses) a director of <code>Def-&gt;MissionDirectorClass</code> and calls <code>InitializeDirector</code>. Called automatically by <code>AddMission</code> when <code>StartDirectorWhenMissionAdded</code> is enabled.</td></tr></tbody></table></div>
+<h4 id="query-api">Query API</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Blueprint</th><th>Description</th></tr></thead><tbody><tr><td><code>HasMission(Definition)</code></td><td>✅ Pure</td><td>Returns <code>true</code> if any instance (any status) references this definition.</td></tr><tr><td><code>FindMissionIndexByDefinition(Definition)</code></td><td>✅ Pure</td><td>Returns the first index matching this definition, or <code>INDEX_NONE</code>.</td></tr><tr><td><code>GetMissionInstance(Index)</code></td><td>✅ Pure</td><td>Returns a copy of the <code>FSCMissionInstance</code> at the given index. Returns an empty default on invalid index.</td></tr><tr><td><code>GetActiveMissions()</code></td><td>✅ Pure</td><td>Returns all instances with <code>Status == Active</code>.</td></tr><tr><td><code>IsMissionValid(Index)</code></td><td>✅ Pure</td><td><code>true</code> if the index is in range and the instance has a non-null definition.</td></tr><tr><td><code>IsMissionStatusEqual(Index, Status)</code></td><td>✅ Pure</td><td>Compact status check. Compact node title: <code>Status ==</code>.</td></tr><tr><td><code>AreAllObjectivesCompleted(Index)</code></td><td>✅ Pure</td><td><code>true</code> if every <code>FSCObjectiveProgress</code> in the instance has <code>bCompleted == true</code>.</td></tr><tr><td><code>FindObjectiveIndexByTag(...)</code></td><td>✅ Pure</td><td>Searches the instance&#8217;s <code>ObjectiveProgresses</code> array by tag.</td></tr><tr><td><code>GetObjectiveProgress(Handle, ...)</code></td><td>✅ Pure</td><td>Resolves a handle to the full <code>FSCObjectiveProgress</code>. Returns <code>false</code> on invalid handle.</td></tr><tr><td><code>GetObjectiveDefinition(Handle, ...)</code></td><td>✅ Pure</td><td>Resolves a handle to the static <code>FSCObjectiveDefinition</code>. Returns <code>false</code> on invalid handle.</td></tr><tr><td><code>BroadcastActiveLocations()</code></td><td>✅ Callable</td><td>Manually triggers <code>OnRelevantLocationsUpdated</code> with all currently active, incomplete objective locations.</td></tr></tbody></table></div>
+<h3 id="44-fscmissioninstance">4.4 FSCMissionInstance</h3>
+<p><strong>File:</strong> <code>Structs/SCMissionInstance.h</code></p>
+<p>The runtime container for a single mission. One instance is created per <code>AddMission</code> call. All fields marked <code>SaveGame</code> are included in the save data returned by <code>GetMissionSaveData</code>.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>SaveGame</th><th>Description</th></tr></thead><tbody><tr><td><code>Definition</code></td><td><code>const USCMissionDefinition*</code></td><td>✅</td><td>Pointer to the static data asset. The anchor for all config lookups.</td></tr><tr><td><code>Status</code></td><td><code>ESCMissionStatus</code></td><td>✅</td><td>Current lifecycle state. See table below.</td></tr><tr><td><code>Instigator</code></td><td><code>AActor*</code></td><td>❌</td><td>The actor that owns this mission (set to <code>GetOwner()</code> on add and on load). Used as the <code>GiveReward</code> target.</td></tr><tr><td><code>bIsPinned</code></td><td><code>bool</code></td><td>✅</td><td>Toggled by <code>ToggleMissionPin</code>. Initialized from <code>Definition-&gt;bPinnedByDefault</code>.</td></tr><tr><td><code>CurrentSequenceIndex</code></td><td><code>int32</code></td><td>✅</td><td>For sequential missions, the index of the currently active objective. Advances on each objective completion.</td></tr><tr><td><code>ObjectiveProgresses</code></td><td><code>TArray&lt;FSCObjectiveProgress&gt;</code></td><td>✅</td><td>One entry per objective, parallel to <code>Definition-&gt;Objectives</code>.</td></tr></tbody></table></div>
+<h3 id="45-fscobjjectiveprogress">4.5 FSCObjectiveProgress</h3>
+<p><strong>File:</strong> <code>Structs/SCMissionInstance.h</code> | <strong>Container:</strong> <code>FSCMissionInstance::ObjectiveProgresses</code></p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>SaveGame</th><th>Description</th></tr></thead><tbody><tr><td><code>ObjectiveTag</code></td><td><code>FGameplayTag</code></td><td>✅</td><td>Mirrors <code>FSCObjectiveDefinition::ObjectiveTag</code>. Cached here for fast lookup without going through the definition.</td></tr><tr><td><code>CurrentValue</code></td><td><code>int32</code></td><td>✅</td><td>Accumulated progress. Clamped upward naturally; never decremented by the system.</td></tr><tr><td><code>bCompleted</code></td><td><code>bool</code></td><td>✅</td><td>Set to <code>true</code> when <code>CurrentValue &gt;= RequiredValue</code>. Infinite objectives never reach this state.</td></tr></tbody></table></div>
+<h3 id="46-ascmissiondirector">4.6 ASCMissionDirector</h3>
+<p><strong>File:</strong> <code>Actors/SCMissionDirector.h</code> | <strong>Base:</strong> <code>AInfo</code></p>
+<p>A scene actor whose lifetime matches a single mission. It is the right place for mission-specific logic that needs world context: spawning enemies, playing cinematics, tracking escort targets, enabling triggers. Because it inherits from <code>AInfo</code>, it has no visible mesh or collision — it is invisible bookkeeping infrastructure.</p>
+<h4 id="director-api">Public API</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Blueprint</th><th>Description</th></tr></thead><tbody><tr><td><code>InitializeDirector(Component, Index)</code></td><td>✅ Callable</td><td>Binds the director to its owning component and mission. Called automatically by the component.</td></tr><tr><td><code>GetMissionInstance()</code></td><td>✅ Pure</td><td>Returns the current <code>FSCMissionInstance</code> by querying <code>OwningMissionComponent</code>. Always up to date.</td></tr><tr><td><code>GetMissionDefinition()</code></td><td>✅ Pure</td><td>Returns the cached definition pointer.</td></tr><tr><td><code>RegisterActorForCleanup(Actor)</code></td><td>✅ Callable</td><td>Adds an actor to <code>TrackedActors</code>. Call from Blueprint for NPCs, props, or triggers the director spawns.</td></tr><tr><td><code>CleanupTrackedActors()</code></td><td>✅ Callable</td><td>Iterates <code>TrackedActors</code> and calls <code>Destroy()</code> on each valid one. Call when the mission ends or is cancelled.</td></tr></tbody></table></div>
+<pre>// Override this in Blueprint to run your mission setup:
+UFUNCTION(BlueprintImplementableEvent)
+void OnDirectorInitialized();</pre>
+<h3 id="47-uscmissionreward">4.7 USCMissionReward</h3>
+<p><strong>File:</strong> <code>Other/SCMissionReward.h</code> | <strong>Base:</strong> <code>UObject</code></p>
+<p>Abstract base class for all mission rewards. Subclass it to implement any delivery logic — experience points, inventory items, currency, unlocks, etc.</p>
+<pre>UCLASS()
+class UMyXPReward : public USCMissionReward
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditDefaultsOnly)
+    int32 XPAmount = 100;
+
+    virtual void GiveReward_Implementation(AActor* Instigator) const override
+    {
+        if (UMyXPComponent* XP = Instigator-&gt;FindComponentByClass&lt;UMyXPComponent&gt;())
+        {
+            XP-&gt;AddXP(XPAmount);
+        }
+    }
+};</pre>
+<h3 id="48-iscmissioninterface">4.8 ISCMissionInterface</h3>
+<p><strong>File:</strong> <code>Interfaces/SCMissionInterface.h</code></p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Description</th></tr></thead><tbody><tr><td><code>AssignObjective(Definition, Tag, Director)</code></td><td>Called by the director to give this actor a specific objective. The actor should store the director reference and call <code>ReportObjectiveUpdate</code> on its component when relevant events occur.</td></tr><tr><td><code>RevokeObjective()</code></td><td>Called to clear any active objective from this actor (e.g., when the mission is cancelled or the objective changes).</td></tr><tr><td><code>CanAssignObjective()</code></td><td>Returns <code>true</code> if this actor is currently in a state where it can accept a new assignment.</td></tr></tbody></table></div>
+<h3 id="49-fscobjjectivehandle">4.9 FSCObjectiveHandle</h3>
+<p><strong>File:</strong> <code>Structs/SCObjectiveHandle.h</code></p>
+<p>A lightweight, two-integer pair used to reference a specific objective within a specific mission instance without holding pointers.</p>
+<pre>// Returns true if neither index is INDEX_NONE
+bool IsValid() const;
+
+// Operator== — used by USCMissionSystemHelper::EqualEqual_ObjectiveHandle for Blueprint comparison
+bool operator==(const FSCObjectiveHandle&amp; Other) const;</pre>
+<h3 id="410-uscmissionsystemsettings">4.10 USCMissionSystemSettings</h3>
+<p><strong>File:</strong> <code>DevSettings/SCMissionSystemSettings.h</code> | <strong>Base:</strong> <code>UDeveloperSettings</code></p>
+<p>Project-wide defaults accessible via <strong>Project Settings → Game → SC Mission System</strong>.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Default</th><th>Description</th></tr></thead><tbody><tr><td><code>DefaultMissionCategory</code></td><td><em>(empty)</em></td><td><code>FGameplayTag</code> pre-filled into new <code>USCMissionDefinition</code> assets.</td></tr><tr><td><code>DefaultMissionRarity</code></td><td><code>10</code></td><td>Integer pre-filled into new definitions.</td></tr><tr><td><code>bAllowMissionCancellation</code></td><td><code>true</code></td><td>Default value for <code>bIsCancellable</code> on new definitions.</td></tr><tr><td><code>bAutoAcceptSequentialQuests</code></td><td><code>true</code></td><td>When <code>true</code>, missions listed in <code>QuestsToAddAfterComplete</code> are immediately set to <code>Active</code> after being added.</td></tr><tr><td><code>MarkAsNewMissionActive</code></td><td><code>true</code></td><td>When <code>true</code>, <code>AddMission</code> immediately sets status to <code>Active</code>.</td></tr><tr><td><code>StartDirectorWhenMissionAdded</code></td><td><code>true</code></td><td>When <code>true</code>, <code>AddMission</code> automatically calls <code>StartMissionDirector</code>.</td></tr></tbody></table></div>
+<h2 id="5-delegates-reference">5. Delegates Reference</h2>
+<pre class="diagram">OnMissionAdded         (int32 MissionIndex)
+  └── Fired after a new instance is successfully added.
+      Use to: show a "New Quest" notification, update the quest log.
+
+OnMissionUpdated       (int32 MissionIndex)
+  └── Fired after any state change that is not a terminal transition
+      (pin toggle, objective progress, sequence advance, status to Active).
+      Use to: refresh the objective tracker UI, update map markers.
+
+OnMissionCompleted     (int32 MissionIndex)
+  └── Fired when all objectives are met and rewards have been granted.
+      Use to: play a completion fanfare, unlock the next area, save game.
+
+OnMissionCancelled     (int32 MissionIndex)
+  └── Fired when CancelMission succeeds.
+      Use to: remove the mission from the active quest log, despawn director actors.
+
+OnObjectiveUpdated     (FGameplayTag ObjectiveTag, FSCObjectiveHandle Handle)
+  └── Fired for each objective that receives progress in a ReportObjectiveUpdate call.
+      Use to: update a specific objective's progress bar, show a "Objective Complete" flash.
+
+OnMissionInstancesUpdated  ()
+  └── Fired as a catch-all after any mutation to MissionInstances, and on replication.
+      Use to: do a full UI refresh when granular event tracking is not needed.
+
+OnRelevantLocationsUpdated (const FGameplayTagContainer&amp; ActiveLocations)
+  └── Fired after any change that affects which objectives are active/incomplete.
+      Delivers a fresh container of all location tags from all active, visible objectives.
+      Use to: drive map marker visibility, waypoint arrows, minimap icons.</pre>
+<h2 id="6-mission-lifecycle">6. Mission Lifecycle</h2>
+<h3 id="full-session-flow">Full Session Flow</h3>
+<pre class="diagram">AddMission(Definition)   [Server]
+     │
+     ├─ Create FSCMissionInstance
+     ├─ Set Status = NotStarted (or Active if MarkAsNewMissionActive)
+     ├─ Populate ObjectiveProgresses[]
+     ├─ Set Instigator = GetOwner()
+     ├─ Apply bPinnedByDefault
+     ├─ UpdateObjectiveLookup()
+     ├─ OnMissionAdded.Broadcast(Index)
+     ├─ BroadcastActiveLocations()
+     └─ StartMissionDirector()  (if StartDirectorWhenMissionAdded)
+
+          [Player plays — objective events fire in the world]
+
+ReportObjectiveUpdate(Tag, Value)   [Server]
+     │
+     ├─ Look up Tag in ActiveObjectiveLookup
+     ├─ For each matching (MissionIndex, ObjectiveIndex):
+     │     ├─ Skip if mission not Active
+     │     ├─ Skip if sequential and ObjectiveIndex != CurrentSequenceIndex
+     │     ├─ Skip if already complete (and not Infinite)
+     │     ├─ Increment CurrentValue
+     │     ├─ OnObjectiveUpdated.Broadcast(Tag, Handle)
+     │     ├─ BroadcastActiveLocations()
+     │     └─ If CurrentValue &gt;= RequiredValue:
+     │           ├─ bCompleted = true
+     │           └─ Advance CurrentSequenceIndex (sequential missions)
+     │
+     └─ For each updated mission:
+           ├─ OnMissionUpdated.Broadcast(MissionIndex)
+           └─ If AllObjectivesCompleted():
+                 ├─ Status = Completed
+                 ├─ GiveReward(Instigator)  for each Reward
+                 ├─ AddMission(NextQuest)   for each QuestsToAddAfterComplete
+                 └─ OnMissionCompleted.Broadcast(MissionIndex)
+
+CancelMission(Index)   [Server]
+     ├─ Check bIsCancellable
+     ├─ Status = Cancelled
+     ├─ UpdateObjectiveLookup()
+     ├─ OnMissionCancelled.Broadcast(Index)
+     └─ BroadcastActiveLocations()</pre>
+<h3 id="sequential-vs-parallel-objectives">Sequential vs. Parallel Objectives</h3>
+<pre>bIsSequential = false  (parallel)
+  All objectives in ActiveObjectiveLookup simultaneously.
+  Progress reports for any objective tag are accepted in any order.
+
+bIsSequential = true
+  Only the objective at CurrentSequenceIndex is in the lookup.
+  ReportObjectiveUpdate silently drops reports for other indices.
+  On completion, CurrentSequenceIndex increments, the next objective
+  enters the lookup, and OnMissionUpdated fires to refresh the UI.</pre>
+<h2 id="7-objective-tracking-internals">7. Objective Tracking Internals</h2>
+<h3 id="activeobjectivelookup">ActiveObjectiveLookup</h3>
+<pre>TMap&lt;FGameplayTag, TArray&lt;TPair&lt;int32, int32&gt;&gt;&gt; ActiveObjectiveLookup;
+//                                   ^         ^
+//                              MissionIndex  ObjectiveIndex</pre>
+<p>This private map is the performance backbone of <code>ReportObjectiveUpdate</code>. Instead of scanning all missions on every update, the component pre-builds a direct path from tag to index pairs.</p>
+<h3 id="broadcastactivelocations">BroadcastActiveLocations</h3>
+<pre>void BroadcastActiveLocations()</pre>
+<p>Aggregates <code>FSCObjectiveDefinition::RelevantLocations</code> from every objective that is currently active and incomplete, taking sequential ordering into account. Fires <code>OnRelevantLocationsUpdated</code> with the merged <code>FGameplayTagContainer</code>.</p>
+<h2 id="8-replication-authority">8. Replication &amp; Authority</h2>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Operation</th><th>Requirement</th><th>Notes</th></tr></thead><tbody><tr><td><code>AddMission</code></td><td>Server</td><td>Client calls auto-forward to <code>Server_AddMission</code>. Returns <code>INDEX_NONE</code> on client.</td></tr><tr><td><code>ActivateMission</code></td><td>Server</td><td>No client RPC — call from authoritative code only.</td></tr><tr><td><code>CancelMission</code></td><td>Server</td><td>No client RPC — call from authoritative code only.</td></tr><tr><td><code>ToggleMissionPin</code></td><td>Either</td><td>Client call forwards to <code>Server_ToggleMissionPin</code>.</td></tr><tr><td><code>ReportObjectiveUpdate</code></td><td>Server</td><td>No forwarding — must be called from authoritative context.</td></tr><tr><td><code>LoadMissionSaveData</code></td><td>Server</td><td>No forwarding — called during game load, which is always authoritative.</td></tr></tbody></table></div>
+<h3 id="replication-flow">Replication Flow</h3>
+<pre class="diagram">Server mutates MissionInstances
+        │
+        ▼
+DOREPLIFETIME_CONDITION(COND_OwnerOnly) → replicated to owning client
+        │
+        ▼
+OnRep_MissionInstances() fires on client
+        │
+        ├─ UpdateObjectiveLookup()          (client-side cache refresh)
+        ├─ Diff vs. MissionInstances_Previous
+        │     ├─ New indices → OnMissionAdded.Broadcast
+        │     ├─ Status changed to Completed → OnMissionCompleted.Broadcast
+        │     ├─ Status changed to Cancelled → OnMissionCancelled.Broadcast
+        │     ├─ Other status / pin / sequence change → OnMissionUpdated.Broadcast
+        │     └─ Objective value / completion change → OnObjectiveUpdated.Broadcast
+        ├─ MissionInstances_Previous = MissionInstances  (snapshot for next rep)
+        ├─ BroadcastActiveLocations()
+        └─ OnMissionInstancesUpdated.Broadcast()</pre>
+<h2 id="9-save-load">9. Save &amp; Load</h2>
+<h3 id="saving">Saving</h3>
+<pre>// Returns the full MissionInstances array. All SaveGame-tagged properties are included.
+TArray&lt;FSCMissionInstance&gt; USCMissionsComponent::GetMissionSaveData() const;</pre>
+<h3 id="loading">Loading</h3>
+<pre>// Restores the MissionInstances array and reconnects the Instigator pointer.
+void USCMissionsComponent::LoadMissionSaveData(const TArray&lt;FSCMissionInstance&gt;&amp; SavedData);</pre>
+<p>Call this on the server during game load. After loading: <code>Instigator</code> is set to <code>GetOwner()</code> for every instance, <code>UpdateObjectiveLookup</code> is called, and delegates fire to let the UI rebuild.</p>
+<h2 id="10-common-patterns-recipes">10. Common Patterns &amp; Recipes</h2>
+<h3 id="pattern-1-show-a-new-quest-toast-and-update-the-quest-log">Pattern 1 — Show a &#8220;New Quest&#8221; Toast and Update the Quest Log</h3>
+<pre class="diagram">BeginPlay
+  └── MissionsComponent → Bind OnMissionAdded → OnMissionUpdated → OnMissionCompleted
+
+OnMissionAdded(MissionIndex)
+  └── GetMissionInstance(MissionIndex) → Definition → MissionTitle
+      Show toast widget with title text for 3 seconds
+      Add entry to quest log list
+
+OnMissionUpdated(MissionIndex)
+  └── Find matching quest log entry by index
+      For each objective: GetObjectiveProgress(Handle) → CurrentValue / RequiredValue
+      Refresh progress bars</pre>
+<h3 id="pattern-2-drive-map-markers-from-active-locations">Pattern 2 — Drive Map Markers from Active Locations</h3>
+<pre class="diagram">OnRelevantLocationsUpdated(ActiveLocations)
+  ├── For each MapMarker in all map markers:
+  │     If ActiveLocations.HasTag(Marker.LocationTag) → Show marker
+  │     Else → Hide marker
+  └── Update minimap icons accordingly</pre>
+<h3 id="pattern-3-enemy-defeated-anywhere-reports-objective-progress">Pattern 3 — Enemy Defeated Anywhere Reports Objective Progress</h3>
+<pre>// In AMyEnemy::Die():
+for (APlayerController* PC : /* all relevant players */)
+{
+    USCMissionsComponent* Missions = USCMissionSystemHelper::GetMissionsComponent(PC);
+    if (Missions)
+    {
+        Missions-&gt;ReportObjectiveUpdate(
+            FGameplayTag::RequestGameplayTag(TEXT("SC.Objective.Kill.Enemy")),
+            1
+        );
+    }
+}</pre>
+<h3 id="pattern-4-reading-objective-progress-in-the-hud">Pattern 4 — Reading Objective Progress in the HUD</h3>
+<pre>FSCObjectiveProgress Progress;
+FSCObjectiveDefinition Definition;
+
+if (MissionsComponent-&gt;GetObjectiveProgress(Handle, Progress) &amp;&amp;
+    MissionsComponent-&gt;GetObjectiveDefinition(Handle, Definition))
+{
+    float Ratio = (float)Progress.CurrentValue / (float)Definition.RequiredValue;
+    ProgressBar-&gt;SetPercent(Ratio);
+    LabelText-&gt;SetText(Definition.IntroductionText);
+}</pre>
+</article>
+<nav class="toc" aria-labelledby="toc-title">
+  <h2 id="toc-title">On this page</h2>
+  <ol>
+    <li><a href="#1-overview">1. Overview</a></li>
+    <li><a href="#2-architecture">2. Architecture</a></li>
+    <li><a href="#3-quick-start">3. Quick Start</a></li>
+    <li><a href="#4-core-classes-types">4. Core Classes &amp; Types</a></li>
+    <li><a href="#5-delegates-reference">5. Delegates Reference</a></li>
+    <li><a href="#6-mission-lifecycle">6. Mission Lifecycle</a></li>
+    <li><a href="#7-objective-tracking-internals">7. Objective Tracking Internals</a></li>
+    <li><a href="#8-replication-authority">8. Replication &amp; Authority</a></li>
+    <li><a href="#9-save-load">9. Save &amp; Load</a></li>
+    <li><a href="#10-common-patterns-recipes">10. Common Patterns &amp; Recipes</a></li>
+  </ol>
+</nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2027 SuspectCrow</span>
+    <div class="social">
+      <a href="https://github.com/SuspectCrow">GitHub</a>
+      <a href="https://www.youtube.com/@SuspectCrow/videos">YouTube</a>
+      <a href="https://suspectcrow.itch.io/">itch.io</a>
+      <a href="https://www.instagram.com/suspectcrow/">Instagram</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

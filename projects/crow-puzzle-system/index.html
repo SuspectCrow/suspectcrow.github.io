@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crow Puzzle System | SuspectCrow</title>
+<meta name="description" content="Connect a button to a gate to a door in the Details panel. Each node checks the signal, changes it and passes it on.">
+<meta name="theme-color" content="#141413">
+<link rel="canonical" href="https://suspectcrow.github.io/projects/crow-puzzle-system/">
+<meta property="og:title" content="Crow Puzzle System">
+<meta property="og:description" content="Connect a button to a gate to a door in the Details panel. Each node checks the signal, changes it and passes it on.">
+<meta property="og:url" content="https://suspectcrow.github.io/projects/crow-puzzle-system/">
+<meta property="og:image" content="https://suspectcrow.github.io/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/img/icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono&display=swap">
+<link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap head">
+  <a class="brand" href="/"><img src="/img/logo.png" alt="" width="52" height="52">SuspectCrow</a>
+  <nav aria-label="Main">
+    <a href="/#projects">Projects</a>
+    <a href="/#about">About</a>
+    <a href="/#contact">Contact</a>
+    <a class="lang" href="/tr/" lang="tr" hreflang="tr">Türkçe</a>
+  </nav>
+</header>
+
+<main class="wrap doc" id="main">
+<header>
+  <a class="more" href="/#projects">All projects</a>
+  <h1>Crow Puzzle System</h1>
+  <p>Connect a button to a gate to a door in the Details panel. Each node checks the signal, changes it and passes it on.</p>
+</header>
+<article class="text">
+<p><strong>Module:</strong> <code>CrowPuzzleSystem</code> | <strong>Engine:</strong> Unreal Engine 5.6 | <strong>© 2026 SuspectCrow</strong></p>
+<h2 id="1-overview">1. Overview</h2>
+<p>The Crow Puzzle System is a <strong>signal-routing graph framework</strong> for Unreal Engine 5. Actors equipped with <code>USCPuzzleNodeComponent</code> form a directed graph: each node receives a typed signal, filters and transforms it through an ordered rule pipeline, and — if all rules pass — fires a local delegate and forwards the resulting signal to its connected downstream nodes.</p>
+<p>The entire puzzle topology is configured in the editor Details panel with zero per-puzzle C++ code.</p>
+<h3 id="design-goals">Design Goals</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Goal</th><th>How the System Achieves It</th></tr></thead><tbody><tr><td><strong>No per-puzzle code</strong></td><td>Topology (which node connects to which) is set via <code>TargetNodes</code> in the Details panel. Logic lives in instanced <code>USCPuzzleRule</code> objects on each node</td></tr><tr><td><strong>Typed signals</strong></td><td><code>FSCPuzzlePayload</code> carries a <code>FGameplayTag</code> for identity, a <code>FInstancedStruct</code> for arbitrary typed data, and a weak source reference</td></tr><tr><td><strong>Composable logic</strong></td><td>Rules run as an ordered pipeline. Each rule receives the previous rule&#8217;s output, so rules can filter, transform, or pass signals through in sequence</td></tr><tr><td><strong>Extensible rules</strong></td><td><code>USCPuzzleRule</code> is abstract and <code>EditInlineNew</code>. Subclass it in C++ or Blueprint to add any filtering or transformation logic</td></tr><tr><td><strong>Dual-target routing</strong></td><td>Downstream nodes can be any actor that either directly implements <code>ISCPuzzleNodeInterface</code> or owns a component that does</td></tr></tbody></table></div>
+<h2 id="2-architecture">2. Architecture</h2>
+<p>The system is a <strong>directed acyclic graph</strong> (though the engine imposes no loop detection). Each node in the graph is a <code>USCPuzzleNodeComponent</code> attached to a world actor.</p>
+<pre class="diagram"> Source Actor                Intermediate Actor                Target Actor
+ ┌──────────────┐            ┌──────────────────┐             ┌─────────────┐
+ │ (e.g. Button)│            │  (e.g. Gate)     │             │ (e.g. Door) │
+ │              │            │                  │             │             │
+ │ USCPuzzle    │  Signal    │ USCPuzzleNode    │  Signal     │ USCPuzzle   │
+ │ NodeComponent│ ─────────► │ Component        │ ──────────► │ NodeComp.   │
+ │              │            │                  │             │             │
+ │ TargetNodes  │            │ ValidationRules:  │             │ (no rules,  │
+ │  └─► Gate    │            │  [0] ExcludeTag   │             │  triggers   │
+ └──────────────┘            │  [1] ConvertTag   │             │  animation) │
+                             │                  │             └─────────────┘
+                             │ TargetNodes:     │
+                             │  └─► Door        │
+                             └──────────────────┘</pre>
+<h3 id="signal-flow-inside-a-single-node">Signal Flow Inside a Single Node</h3>
+<pre class="diagram">ReceivePuzzleSignal(InPayload)
+     │
+     ├─ Copy InPayload → CurrentPayload
+     │
+     ├─ For each Rule in ValidationRules (in order):
+     │     Rule.EvaluateSignal(CurrentPayload, CurrentPayload)
+     │       │
+     │       ├─ returns false → bAllRulesPassed = false → BREAK
+     │       └─ returns true  → CurrentPayload may have been mutated → continue
+     │
+     ├─ bAllRulesPassed == false → STOP (signal consumed silently)
+     │
+     └─ bAllRulesPassed == true:
+           ├─ OnPuzzleSignalReceived.Broadcast(CurrentPayload)
+           └─ For each actor in TargetNodes:
+                 ├─ Actor implements ISCPuzzleNodeInterface directly?
+                 │     YES → Execute_ReceivePuzzleSignal(Actor, CurrentPayload)
+                 │     NO  → GetComponentsByInterface(USCPuzzleNodeInterface)
+                 │               → Execute_ReceivePuzzleSignal(Comp, CurrentPayload)
+                 └─ (next target)</pre>
+<h2 id="3-quick-start">3. Quick Start</h2>
+<h3 id="step-1-add-uscpuzzlenodecomponent-to-a-puzzle-actor">Step 1 — Add USCPuzzleNodeComponent to a Puzzle Actor</h3>
+<p>Any actor that participates in the puzzle graph needs this component. Add it in the Blueprint editor or in C++:</p>
+<pre>// MyPuzzleButton.h
+#include "Components/SCPuzzleNodeComponent.h"
+
+UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+TObjectPtr&lt;USCPuzzleNodeComponent&gt; PuzzleNode;</pre>
+<pre>// MyPuzzleButton.cpp — constructor
+PuzzleNode = CreateDefaultSubobject&lt;USCPuzzleNodeComponent&gt;(TEXT("PuzzleNode"));</pre>
+<h3 id="step-2-send-a-signal-from-a-source-actor">Step 2 — Send a Signal from a Source Actor</h3>
+<p>When a gameplay event occurs (button pressed, trigger entered, lever pulled), construct a payload and call <code>ReceivePuzzleSignal</code> on the component:</p>
+<pre>// In a Blueprint or C++ interaction handler:
+FSCPuzzlePayload Payload;
+Payload.SignalTag   = FGameplayTag::RequestGameplayTag(TEXT("SC.Puzzle.Signal.Activate"));
+Payload.SourceObject = this;  // optional weak reference to the sender
+
+PuzzleNode-&gt;ReceivePuzzleSignal(Payload);</pre>
+<p><strong>Blueprint:</strong> Construct a <code>FSCPuzzlePayload</code> struct, set its <code>SignalTag</code>, then call <code>Receive Puzzle Signal</code> on the component.</p>
+<h3 id="step-3-wire-nodes-together-in-the-editor">Step 3 — Wire Nodes Together in the Editor</h3>
+<p>On the <strong>source</strong> node&#8217;s Details panel, expand <code>Target Nodes</code> and add references to the downstream actors. The editor enforces that every entry implements <code>ISCPuzzleNodeInterface</code>, which <code>USCPuzzleNodeComponent</code> does automatically.</p>
+<blockquote><p><strong>Important:</strong> <code>TargetNodes</code> is <code>EditInstanceOnly</code>. You must wire connections on placed <strong>instances</strong> in the level, not on the Blueprint class default.</p></blockquote>
+<h3 id="step-4-add-rules-to-a-node-optional">Step 4 — Add Rules to a Node (Optional)</h3>
+<p>On any intermediate node, expand <code>Validation Rules</code> in the Details panel and add entries from the built-in rule classes or your own subclasses:</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Rule</th><th>Effect</th></tr></thead><tbody><tr><td><code>Exclude Tag (Blocker)</code></td><td>Blocks the signal if its tag matches <code>TagToExclude</code></td></tr><tr><td><code>Convert Tag</code></td><td>Replaces the signal tag if it exactly matches <code>TagToFind</code></td></tr></tbody></table></div>
+<p>Rules run top-to-bottom. Reorder them by dragging within the array.</p>
+<h3 id="step-5-react-to-the-signal-on-the-destination-node">Step 5 — React to the Signal on the Destination Node</h3>
+<p>Bind to <code>OnPuzzleSignalReceived</code> in Blueprint:</p>
+<pre class="diagram">BeginPlay (on the Door actor)
+  └── PuzzleNodeComponent → Bind OnPuzzleSignalReceived → OnSignalReceived
+
+OnSignalReceived(Payload)
+  └── If Payload.SignalTag == SC.Puzzle.Signal.Activate → Play Open Animation</pre>
+<h2 id="4-core-classes-types">4. Core Classes &amp; Types</h2>
+<h3 id="41-fscpuzzlepayload">4.1 FSCPuzzlePayload</h3>
+<p><strong>File:</strong> <code>Structs/SCPuzzlePayload.h</code></p>
+<p>The data packet that travels through the puzzle graph. Every node receives one, every rule inspects and optionally modifies one, and every downstream node receives the final transformed version.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>SignalTag</code></td><td><code>FGameplayTag</code></td><td>Identifies the signal&#8217;s type or intent. Rules and downstream nodes switch on this tag. A node may change this tag in transit (e.g., via <code>ConvertTag</code>).</td></tr><tr><td><code>SignalData</code></td><td><code>FInstancedStruct</code></td><td>Arbitrary typed payload, powered by the UE5 <code>StructUtils</code> plugin. Allows any USTRUCT to be embedded without a fixed class dependency. Can be left empty for simple on/off signals.</td></tr><tr><td><code>SourceObject</code></td><td><code>TWeakObjectPtr&lt;UObject&gt;</code></td><td>A weak reference to the object that originated the signal. Useful for downstream nodes that need to identify who sent the signal (e.g., which pressure plate was triggered). Safe to be null.</td></tr></tbody></table></div>
+<h4 id="using-signaldata">Using SignalData</h4>
+<p><code>FInstancedStruct</code> allows you to embed any <code>USTRUCT</code> into the payload at runtime:</p>
+<pre>// Sender side — embedding custom data:
+USTRUCT(BlueprintType)
+struct FMyDamageData { GENERATED_BODY() int32 DamageAmount = 0; };
+
+FSCPuzzlePayload Payload;
+Payload.SignalTag = FGameplayTag::RequestGameplayTag(TEXT("SC.Puzzle.Signal.Damage"));
+Payload.SignalData.InitializeAs&lt;FMyDamageData&gt;();
+Payload.SignalData.GetMutable&lt;FMyDamageData&gt;()-&gt;DamageAmount = 50;</pre>
+<pre>// Receiver side — reading custom data:
+if (const FMyDamageData* Data = InPayload.SignalData.GetPtr&lt;FMyDamageData&gt;())
+{
+    TakeDamage(Data-&gt;DamageAmount);
+}</pre>
+<p>For simple signals that carry no extra data (a button activation, a door trigger), leave <code>SignalData</code> default-constructed.</p>
+<h3 id="42-iscpuzzlenodeinterface">4.2 ISCPuzzleNodeInterface</h3>
+<p><strong>File:</strong> <code>Interfaces/SCPuzzleNodeInterface.h</code></p>
+<p>The single-method interface that marks an actor or component as a puzzle graph node. Any participant in the graph must implement this interface, directly or through a component.</p>
+<pre>UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "Puzzle")
+void ReceivePuzzleSignal(const FSCPuzzlePayload&amp; InPayload);</pre>
+<p><code>USCPuzzleNodeComponent</code> provides a full C++ implementation of this method. For most actors, simply adding the component is sufficient — you do not need to also implement the interface on the actor class itself.</p>
+<h3 id="43-uscpuzzlenodecomponent">4.3 USCPuzzleNodeComponent</h3>
+<p><strong>File:</strong> <code>Components/SCPuzzleNodeComponent.h</code> | <strong>Base:</strong> <code>UActorComponent</code></p>
+<p>The core of the system. This component is both a node in the graph (it implements <code>ISCPuzzleNodeInterface</code>) and a router (it forwards processed signals to <code>TargetNodes</code>).</p>
+<blockquote><p>Tick is <strong>enabled</strong> by default (<code>bCanEverTick = true</code>). Disable it on instances that do not need per-frame logic.</p></blockquote>
+<h4 id="properties-node">Properties</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Editor Visibility</th><th>Description</th></tr></thead><tbody><tr><td><code>ValidationRules</code></td><td><code>EditAnywhere</code> (Instanced)</td><td>Ordered array of <code>USCPuzzleRule</code> objects. Evaluated top-to-bottom. Each rule receives the output of the previous one. All rules must pass for the signal to continue.</td></tr><tr><td><code>TargetNodes</code></td><td><code>EditInstanceOnly</code></td><td>Actors to forward the signal to after all rules pass. Every entry must implement <code>ISCPuzzleNodeInterface</code> (enforced by <code>MustImplement</code> meta). Set per-level-instance, not on the class default.</td></tr></tbody></table></div>
+<h4 id="delegate-node">Delegate</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Delegate</th><th>Signature</th><th>Fired When</th></tr></thead><tbody><tr><td><code>OnPuzzleSignalReceived</code></td><td><code>(const FSCPuzzlePayload&amp; Payload)</code></td><td>All <code>ValidationRules</code> returned true. Fires <strong>before</strong> forwarding to <code>TargetNodes</code>, so the local actor can react first.</td></tr></tbody></table></div>
+<h3 id="44-uscpuzzlerule">4.4 USCPuzzleRule</h3>
+<p><strong>File:</strong> <code>Objects/SCPuzzleRule.h</code> | <strong>Base:</strong> <code>UObject</code></p>
+<p>Abstract base class for all puzzle rules. Rules are the logic atoms of the system — each one has a single job: inspect the current payload, optionally modify it, and return whether the signal should continue.</p>
+<pre>UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Puzzle|Rule")
+bool EvaluateSignal(const FSCPuzzlePayload&amp; InPayload, FSCPuzzlePayload&amp; OutPayload) const;</pre>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Parameter</th><th>Direction</th><th>Description</th></tr></thead><tbody><tr><td><code>InPayload</code></td><td>In</td><td>The payload as received by this rule (output of the previous rule in the chain).</td></tr><tr><td><code>OutPayload</code></td><td>Out</td><td>The payload this rule passes forward. Typically start with <code>OutPayload = InPayload</code> and then modify only what you need.</td></tr><tr><td>Return value</td><td>—</td><td><code>true</code> = signal passes through; <code>false</code> = signal is blocked here, chain stops.</td></tr></tbody></table></div>
+<p>Because rules are <code>EditInlineNew</code> and <code>DefaultToInstanced</code>, each rule is configured and stored directly inside the component&#8217;s <code>ValidationRules</code> array — no separate asset is needed.</p>
+<h3 id="45-uscpuzzlerule_converttag">4.5 USCPuzzleRule_ConvertTag</h3>
+<p><strong>File:</strong> <code>Rules/SCPuzzleRule_ConvertTag.h</code> | <strong>Display Name:</strong> <code>Convert Tag</code></p>
+<p>Transforms the signal&#8217;s <code>SignalTag</code> when it matches a specific tag. The signal always passes through (returns <code>true</code>); this rule only mutates, never blocks.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>TagToFind</code></td><td><code>FGameplayTag</code></td><td>The tag to look for in the incoming payload. Matching is <strong>exact</strong> — child tags do not trigger the conversion.</td></tr><tr><td><code>TagToReplaceWith</code></td><td><code>FGameplayTag</code></td><td>The tag written to <code>OutPayload.SignalTag</code> when a match is found.</td></tr></tbody></table></div>
+<h4 id="example-use-case-convert">Example Use Case</h4>
+<p>A lever sends <code>SC.Puzzle.Signal.LeverPulled</code>. A downstream gate node uses a <code>ConvertTag</code> rule to translate it into <code>SC.Puzzle.Signal.Activate</code> before forwarding, so the door at the end of the chain only needs to understand one standardized signal.</p>
+<h3 id="46-uscpuzzlerule_excludetag">4.6 USCPuzzleRule_ExcludeTag</h3>
+<p><strong>File:</strong> <code>Rules/SCPuzzleRule_ExcludeTag.h</code> | <strong>Display Name:</strong> <code>Exclude Tag (Blocker)</code></p>
+<p>Blocks any signal whose tag matches <code>TagToExclude</code>. Acts as a gate that rejects specific signal types.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>TagToExclude</code></td><td><code>FGameplayTag</code></td><td>The tag to block. Matching is <strong>hierarchical</strong> — if <code>TagToExclude</code> is <code>SC.Puzzle.Signal.Damage</code>, then a signal tagged <code>SC.Puzzle.Signal.Damage.Fire</code> is also blocked.</td></tr><tr><td><code>bAltTagsIncluded</code></td><td><code>bool</code></td><td>Reserved for Blueprint subclass customization or future expansion. The built-in C++ implementation does not read this value.</td></tr></tbody></table></div>
+<h4 id="example-use-case-exclude">Example Use Case</h4>
+<p>A puzzle has two input sources: a friendly button and a hostile explosion. The door should only respond to the button. Add an <code>ExcludeTag</code> rule on the door&#8217;s node to block explosion tags.</p>
+<h2 id="5-signal-processing-pipeline">5. Signal Processing Pipeline</h2>
+<h3 id="chained-rule-evaluation">Chained Rule Evaluation</h3>
+<p>Rules are evaluated in array order. The key implementation detail is that the <strong>same</strong> <code>CurrentPayload</code> variable is used for both <code>InPayload</code> and <code>OutPayload</code> on every rule call:</p>
+<pre>// From USCPuzzleNodeComponent::ReceivePuzzleSignal_Implementation:
+FSCPuzzlePayload CurrentPayload = InPayload;
+
+for (const TObjectPtr&lt;USCPuzzleRule&gt;&amp; Rule : ValidationRules)
+{
+    if (Rule)
+    {
+        if (!Rule-&gt;EvaluateSignal(CurrentPayload, CurrentPayload))
+        {
+            bAllRulesPassed = false;
+            break;
+        }
+    }
+}</pre>
+<p>This means each rule&#8217;s output becomes the next rule&#8217;s input. A <code>ConvertTag</code> rule placed before an <code>ExcludeTag</code> rule will operate on the <strong>converted</strong> tag, not the original one.</p>
+<h3 id="rule-order-matters">Rule Order Matters</h3>
+<pre>Signal in: SC.Puzzle.Signal.LeverPulled
+
+Order A — Convert first, then Exclude:
+  [0] ConvertTag:  LeverPulled → Activate
+  [1] ExcludeTag:  Activate
+  → Signal is blocked (ExcludeTag sees "Activate")
+
+Order B — Exclude first, then Convert:
+  [0] ExcludeTag:  Activate
+  [1] ConvertTag:  LeverPulled → Activate
+  → Signal passes and is forwarded as "Activate"
+    (ExcludeTag sees "LeverPulled", which doesn't match "Activate")</pre>
+<h2 id="6-node-routing">6. Node Routing</h2>
+<p>After all rules pass, the component forwards the final <code>CurrentPayload</code> to every actor in <code>TargetNodes</code> using a two-step resolution strategy:</p>
+<pre>For each TargetActor in TargetNodes:
+
+  Step 1 — Does the actor directly implement ISCPuzzleNodeInterface?
+      YES → ISCPuzzleNodeInterface::Execute_ReceivePuzzleSignal(TargetActor, Payload)
+            (works for actors with a custom C++ or Blueprint interface implementation)
+
+  Step 2 (fallback) — Find components that implement ISCPuzzleNodeInterface:
+      GetComponentsByInterface(USCPuzzleNodeInterface)
+      → For each matching component:
+           ISCPuzzleNodeInterface::Execute_ReceivePuzzleSignal(Component, Payload)
+           (works for actors that have a USCPuzzleNodeComponent attached)</pre>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Actor setup</th><th>Resolution path used</th></tr></thead><tbody><tr><td>Actor has <code>USCPuzzleNodeComponent</code></td><td>Step 2 — component is found and signaled</td></tr><tr><td>Actor implements interface directly in C++ or Blueprint</td><td>Step 1 — actor is signaled directly</td></tr><tr><td>Actor has both</td><td>Step 1 takes priority</td></tr></tbody></table></div>
+<blockquote><p><strong>Important:</strong> <code>TargetNodes</code> is <code>EditInstanceOnly</code>. You must set up connections on the actor instance placed in the level, not on the Blueprint class default. This is intentional — puzzle wiring is level-specific, not class-specific.</p></blockquote>
+<h2 id="7-creating-custom-rules">7. Creating Custom Rules</h2>
+<h3 id="in-blueprint">In Blueprint</h3>
+<ol>
+<li>Create a Blueprint with parent class <code>USCPuzzleRule</code></li>
+<li>Override the <code>Evaluate Signal</code> event</li>
+<li>Set <code>OutPayload</code>, then return <code>true</code> (pass) or <code>false</code> (block)</li>
+<li>Add it to a node&#8217;s <code>Validation Rules</code> array in the Details panel</li>
+</ol>
+<h3 id="in-cpp">In C++</h3>
+<pre>UCLASS(meta = (DisplayName = "Require Source Object"))
+class UMyRule_RequireSource : public USCPuzzleRule
+{
+    GENERATED_BODY()
+public:
+    virtual bool EvaluateSignal_Implementation(
+        const FSCPuzzlePayload&amp; InPayload, 
+        FSCPuzzlePayload&amp; OutPayload) const override
+    {
+        OutPayload = InPayload;
+
+        // Block the signal if no source object is attached
+        if (!InPayload.SourceObject.IsValid())
+        {
+            return false;
+        }
+
+        return true;
+    }
+};</pre>
+<h3 id="rule-design-principles">Rule Design Principles</h3>
+<p>Always start your implementation with <code>OutPayload = InPayload</code>. This ensures that any properties you do not explicitly change pass through unchanged.</p>
+<p>A rule should do exactly one thing. Compose complex behavior by stacking multiple simple rules rather than writing one monolithic rule. This makes the logic visible and reorderable in the editor.</p>
+<p>Return <code>false</code> only when you have a definitive reason to block the signal. Rules that return <code>false</code> silently consume the signal — nothing downstream fires and no error is shown.</p>
+<h2 id="8-common-patterns-recipes">8. Common Patterns &amp; Recipes</h2>
+<h3 id="pattern-1-simple-button-door">Pattern 1 — Simple Button → Door</h3>
+<pre>[BP_PuzzleButton]                        [BP_PuzzleDoor]
+ USCPuzzleNodeComponent                   USCPuzzleNodeComponent
+ ValidationRules: (empty)                 ValidationRules: (empty)
+ TargetNodes: → BP_PuzzleDoor             OnPuzzleSignalReceived → PlayOpenAnimation</pre>
+<pre class="diagram">OnPlayerInteract
+  └── PuzzleNode → Receive Puzzle Signal
+        SignalTag: SC.Puzzle.Signal.Activate
+        SourceObject: Self</pre>
+<h3 id="pattern-2-and-gate">Pattern 2 — AND Gate (All Buttons Must Be Pressed)</h3>
+<pre class="diagram">[BP_PuzzleGate]
+ USCPuzzleNodeComponent
+ ValidationRules: (empty)
+ TargetNodes: → BP_PuzzleDoor
+
+ // Blueprint variables:
+ bButton1Active: bool = false
+ bButton2Active: bool = false
+
+OnPuzzleSignalReceived(Payload)
+  ├─ If Payload.SignalTag == SC.Puzzle.Signal.Button1 → bButton1Active = true
+  ├─ If Payload.SignalTag == SC.Puzzle.Signal.Button2 → bButton2Active = true
+  └─ If bButton1Active AND bButton2Active:
+        Send SC.Puzzle.Signal.Activate → PuzzleNode.ReceivePuzzleSignal</pre>
+<h3 id="pattern-3-tag-converter-as-a-signal-adapter">Pattern 3 — Tag Converter as a Signal Adapter</h3>
+<pre>[Combat System]                   [Converter Node]             [Puzzle Door]
+ Sends:                            ValidationRules:             Expects:
+ SC.Combat.Enemy.Defeated    →     ConvertTag:             →   SC.Puzzle.Signal.Activate
+                                     Find:    SC.Combat.Enemy.Defeated
+                                     Replace: SC.Puzzle.Signal.Activate
+                                   TargetNodes: → PuzzleDoor</pre>
+<h3 id="pattern-4-blocked-channel">Pattern 4 — Blocked Channel (Exclude as a Switch)</h3>
+<pre>[Hazard Trigger]  →  [Blocker Node]  →  [Trap]
+                      ValidationRules:
+                        ExcludeTag: SC.Puzzle.Signal.Hazard
+
+[Safety Lever]   →   (disables the Blocker Node's component at runtime)</pre>
+<pre>// At runtime from the lever's OnPuzzleSignalReceived:
+BlockerNode-&gt;PuzzleNodeComponent-&gt;SetActive(false);
+// Now signals flow through unimpeded</pre>
+<h3 id="pattern-5-multi-tag-dispatch">Pattern 5 — Multi-Tag Dispatch (One Source, Many Destinations)</h3>
+<pre>[Central Relay Node]
+ ValidationRules: (empty)
+ TargetNodes:
+   → BP_Door_A
+   → BP_TrapSpawner
+   → BP_AmbientLight</pre>
+<h3 id="pattern-6-sequential-puzzle-with-converttag-chaining">Pattern 6 — Sequential Puzzle with ConvertTag Chaining</h3>
+<pre class="diagram">Step 1: Pressure plate sends SC.Puzzle.Signal.Step1Done
+         └─► Gate node
+               ConvertTag: Step1Done → Step2Unlock
+               TargetNodes: → [Torch Holder]
+
+Step 2: Torch Holder expects SC.Puzzle.Signal.Step2Unlock to enable itself
+         Player places torch → sends SC.Puzzle.Signal.Step2Done
+         └─► Gate node
+               ConvertTag: Step2Done → Activate
+               TargetNodes: → [Final Door]</pre>
+<h3 id="pattern-7-forwarding-signaldata-through-the-graph">Pattern 7 — Forwarding SignalData Through the Graph</h3>
+<pre>// Trap actor — when triggered:
+FSCPuzzlePayload Payload;
+Payload.SignalTag = FGameplayTag::RequestGameplayTag(TEXT("SC.Puzzle.Signal.Damage"));
+Payload.SignalData.InitializeAs&lt;FMyDamageData&gt;();
+Payload.SignalData.GetMutable&lt;FMyDamageData&gt;()-&gt;DamageAmount = 75;
+Payload.SourceObject = this;
+PuzzleNode-&gt;ReceivePuzzleSignal(Payload);</pre>
+<pre>// Health component node — OnPuzzleSignalReceived:
+void AMyHealthActor::OnSignalReceived(const FSCPuzzlePayload&amp; Payload)
+{
+    if (const FMyDamageData* Data = Payload.SignalData.GetPtr&lt;FMyDamageData&gt;())
+    {
+        CurrentHealth -= Data-&gt;DamageAmount;
+    }
+}</pre>
+<h3 id="pattern-8-custom-rule-require-specific-source-actor-class">Pattern 8 — Custom Rule: Require Specific Source Actor Class</h3>
+<pre>UCLASS(meta = (DisplayName = "Require Source Class"))
+class UMyRule_RequireClass : public USCPuzzleRule
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, Category = "SC|Puzzle|Rule")
+    TSubclassOf&lt;AActor&gt; RequiredClass;
+
+    virtual bool EvaluateSignal_Implementation(
+        const FSCPuzzlePayload&amp; InPayload,
+        FSCPuzzlePayload&amp; OutPayload) const override
+    {
+        OutPayload = InPayload;
+        if (!RequiredClass) return true;
+
+        const AActor* Source = Cast&lt;AActor&gt;(InPayload.SourceObject.Get());
+        return Source &amp;&amp; Source-&gt;IsA(RequiredClass);
+    }
+};</pre>
+</article>
+<nav class="toc" aria-labelledby="toc-title">
+  <h2 id="toc-title">On this page</h2>
+  <ol>
+    <li><a href="#1-overview">1. Overview</a></li>
+    <li><a href="#2-architecture">2. Architecture</a></li>
+    <li><a href="#3-quick-start">3. Quick Start</a></li>
+    <li><a href="#4-core-classes-types">4. Core Classes &amp; Types</a></li>
+    <li><a href="#5-signal-processing-pipeline">5. Signal Processing Pipeline</a></li>
+    <li><a href="#6-node-routing">6. Node Routing</a></li>
+    <li><a href="#7-creating-custom-rules">7. Creating Custom Rules</a></li>
+    <li><a href="#8-common-patterns-recipes">8. Common Patterns &amp; Recipes</a></li>
+  </ol>
+</nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2027 SuspectCrow</span>
+    <div class="social">
+      <a href="https://github.com/SuspectCrow">GitHub</a>
+      <a href="https://www.youtube.com/@SuspectCrow/videos">YouTube</a>
+      <a href="https://suspectcrow.itch.io/">itch.io</a>
+      <a href="https://www.instagram.com/suspectcrow/">Instagram</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

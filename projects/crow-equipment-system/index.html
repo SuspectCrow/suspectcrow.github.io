@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crow Equipment System | SuspectCrow</title>
+<meta name="description" content="Equip, swap and use weapons or tools on a character or vehicle. Item behaviour is built from small actions, not subclassed actors.">
+<meta name="theme-color" content="#141413">
+<link rel="canonical" href="https://suspectcrow.github.io/projects/crow-equipment-system/">
+<meta property="og:title" content="Crow Equipment System">
+<meta property="og:description" content="Equip, swap and use weapons or tools on a character or vehicle. Item behaviour is built from small actions, not subclassed actors.">
+<meta property="og:url" content="https://suspectcrow.github.io/projects/crow-equipment-system/">
+<meta property="og:image" content="https://suspectcrow.github.io/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/img/icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono&display=swap">
+<link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap head">
+  <a class="brand" href="/"><img src="/img/logo.png" alt="" width="52" height="52">SuspectCrow</a>
+  <nav aria-label="Main">
+    <a href="/#projects">Projects</a>
+    <a href="/#about">About</a>
+    <a href="/#contact">Contact</a>
+    <a class="lang" href="/tr/" lang="tr" hreflang="tr">Türkçe</a>
+  </nav>
+</header>
+
+<main class="wrap doc" id="main">
+<header>
+  <a class="more" href="/#projects">All projects</a>
+  <h1>Crow Equipment System</h1>
+  <p>Equip, swap and use weapons or tools on a character or vehicle. Item behaviour is built from small actions, not subclassed actors.</p>
+</header>
+<article class="text">
+<h2 id="1-overview">1. Overview</h2>
+<p>The Crow Equipment System is a <strong>data-driven, modular equipment management system</strong> for Unreal Engine 5. It enables characters or vehicles to equip, swap, and use items — weapons, tools, accessories — without writing per-item actor logic.</p>
+<h3 id="design-goals">Design Goals</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Goal</th><th>How the System Achieves It</th></tr></thead><tbody><tr><td><strong>No inheritance trees</strong></td><td>Item behavior is composed from <code>USCEquipmentAction</code> objects, not subclassed actors</td></tr><tr><td><strong>Data-driven</strong></td><td>All configuration lives in <code>USCEquipmentDefinition</code>; zero C++ changes per new item</td></tr><tr><td><strong>Slot-based</strong></td><td><code>FGameplayTag</code> drives slot identity — flexible and designer-friendly</td></tr><tr><td><strong>Input-aware</strong></td><td>Enhanced Input contexts are automatically injected/removed with each equip/unequip cycle</td></tr><tr><td><strong>Decoupled</strong></td><td>The system talks to its host via interfaces, never through concrete class casts</td></tr></tbody></table></div>
+<h2 id="2-architecture">2. Architecture</h2>
+<p>The system has four primary classes and two optional interfaces. The diagram below shows how they relate at runtime.</p>
+<pre class="diagram">┌──────────────────────────────────────────────────────────┐
+│                 Your Character / Vehicle                  │
+│                                                          │
+│  ┌────────────────────────┐  ┌──────────────────────┐   │
+│  │  USCEquipmentComponent │  │ ISCEquipmentAttach-  │   │
+│  │    (Actor Component)   │  │ Provider (Interface) │   │
+│  └───────────┬────────────┘  └──────────────────────┘   │
+└──────────────│──────────────────────────────────────────┘
+               │ owns  (1 : N, keyed by SlotTag)
+               ▼
+  ┌────────────────────────┐   reads   ┌────────────────────────────┐
+  │  USCEquipmentInstance  │ ────────► │  USCEquipmentDefinition    │
+  │    (Runtime UObject)   │           │    (Primary Data Asset)    │
+  └───────────┬────────────┘           └────────────────────────────┘
+              │ owns (1 : N)
+              ├──────────────────────────────────────────┐
+              ▼                                          ▼
+  ┌────────────────────────┐             ┌────────────────────────────┐
+  │   USCEquipmentAction   │             │   Visual Actor (AActor)    │
+  │   (Behavior Objects)   │             │ IUSCEquipmentActorInterface │
+  └────────────────────────┘             └────────────────────────────┘</pre>
+<h3 id="data-flow">Data Flow</h3>
+<ol>
+<li><strong>Designer</strong> creates a <code>USCEquipmentDefinition</code> asset and configures the slot, visual actor class, action classes, and input bindings.</li>
+<li><strong>Gameplay code</strong> calls <code>USCEquipmentComponent::EquipDefinition()</code>.</li>
+<li>The component creates a <code>USCEquipmentInstance</code>, which reads the definition, instantiates action objects, spawns the visual actor, and attaches it to the owner.</li>
+<li><strong>Player input</strong> flows through Enhanced Input → <code>HandleEquipmentInput()</code> → <code>ExecuteEquipmentAction()</code> → <code>USCEquipmentInstance::ExecuteAction()</code> → matching <code>USCEquipmentAction</code> objects.</li>
+</ol>
+<h2 id="3-quick-start">3. Quick Start</h2>
+<h3 id="step-1-add-the-component-to-your-character">Step 1 — Add the Component to Your Character</h3>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyCharacter.h
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "Components/SCEquipmentComponent.h"
+#include "MyCharacter.generated.h"
+
+UCLASS()
+class AMYCHARACTER_API AMyCharacter : public ACharacter
+{
+    GENERATED_BODY()
+
+public:
+    AMyCharacter();
+
+protected:
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Equipment")
+    TObjectPtr&lt;USCEquipmentComponent&gt; EquipmentComponent;
+};</pre>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyCharacter.cpp
+#include "MyCharacter.h"
+
+AMyCharacter::AMyCharacter()
+{
+    EquipmentComponent = CreateDefaultSubobject&lt;USCEquipmentComponent&gt;(TEXT("EquipmentComponent"));
+}</pre>
+<h3 id="step-2-connect-enhanced-input">Step 2 — Connect Enhanced Input</h3>
+<p>Call this once your pawn&#8217;s <code>InputComponent</code> is ready:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+void AMyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+    Super::SetupPlayerInputComponent(PlayerInputComponent);
+
+    EquipmentComponent-&gt;TryInitializeEquipmentInput();
+}</pre>
+<blockquote><p><strong>Alternative</strong> — pass the component explicitly if you control input setup elsewhere:</p><cite><code>EquipmentComponent-&gt;SetupEquipmentInputComponent(Cast&lt;UEnhancedInputComponent&gt;(InputComponent));</code></cite></blockquote>
+<h3 id="step-3-implement-iscequipmentattachprovider">Step 3 — Implement ISCEquipmentAttachProvider</h3>
+<p>This interface tells the system which <code>USceneComponent</code> the visual actor should attach to:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyCharacter.h
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "Interfaces/SCEquipmentAttachProvider.h"
+#include "MyCharacter.generated.h"
+
+UCLASS()
+class AMYCHARACTER_API AMyCharacter : public ACharacter, public ISCEquipmentAttachProvider
+{
+    GENERATED_BODY()
+
+public:
+    virtual USceneComponent* GetEquipmentAttachComponent_Implementation(FGameplayTag SlotTag) const override;
+};</pre>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyCharacter.cpp
+#include "MyCharacter.h"
+
+USceneComponent* AMyCharacter::GetEquipmentAttachComponent_Implementation(FGameplayTag SlotTag) const
+{
+    static const FGameplayTag RightHandTag = FGameplayTag::RequestGameplayTag("Slot.Weapon.RightHand");
+
+    if (SlotTag.MatchesTag(RightHandTag))
+    {
+        return GetMesh();
+    }
+    return GetRootComponent();
+}</pre>
+<h3 id="step-4-create-an-equipment-definition-asset">Step 4 — Create an Equipment Definition Asset</h3>
+<p>In the Content Browser: <strong>Right-click → Miscellaneous → Data Asset → USCEquipmentDefinition</strong></p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Example Value</th></tr></thead><tbody><tr><td><code>EquipmentId</code></td><td><code>Equipment.Weapon.Pistol</code></td></tr><tr><td><code>EquipmentType</code></td><td><code>Equipment.Type.Firearm</code></td></tr><tr><td><code>SlotTag</code></td><td><code>Slot.Weapon.RightHand</code></td></tr><tr><td><code>AttachSocketName</code></td><td><code>hand_r</code></td></tr><tr><td><code>VisualActorClass</code></td><td><code>BP_PistolActor</code></td></tr><tr><td><code>ActionClasses</code></td><td><code>[ BP_FireAction, BP_ReloadAction ]</code></td></tr><tr><td><code>InputMappingContext</code></td><td><code>IMC_Pistol</code></td></tr><tr><td><code>InputBindings[0].InputAction</code></td><td><code>IA_Fire</code></td></tr><tr><td><code>InputBindings[0].ActionTag</code></td><td><code>Action.Fire</code></td></tr></tbody></table></div>
+<h3 id="step-5-equip-at-runtime">Step 5 — Equip at Runtime</h3>
+<p><strong>C++:</strong></p>
+<pre>// EquipmentComponent loaded and initialized
+EquipmentComponent-&gt;EquipDefinition(PistolDefinition);</pre>
+<p><strong>Blueprint:</strong> Call the <code>Equip Definition</code> node on the Equipment Component.</p>
+<h2 id="4-core-classes">4. Core Classes</h2>
+<h3 id="41-uscequipmentdefinition">4.1 USCEquipmentDefinition</h3>
+<p><strong>File:</strong> <code>DataAssets/SCEquipmentDefinition.h</code> | <strong>Base:</strong> <code>UPrimaryDataAsset</code></p>
+<p>The single source of truth for one equipment type. This asset is <strong>read-only at runtime</strong> — it is never modified during play.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>EquipmentId</code></td><td><code>FGameplayTag</code></td><td>Stable identity tag. Used as the Primary Asset ID when valid.</td></tr><tr><td><code>EquipmentType</code></td><td><code>FGameplayTag</code></td><td>Optional classification tag (e.g. <code>Equipment.Type.Firearm</code>).</td></tr><tr><td><code>SlotTag</code></td><td><code>FGameplayTag</code></td><td><strong>Required.</strong> The inventory slot this item occupies.</td></tr><tr><td><code>AttachSocketName</code></td><td><code>FName</code></td><td>Socket on the attach component. <code>NAME_None</code> attaches at origin.</td></tr><tr><td><code>VisualActorClass</code></td><td><code>TSubclassOf&lt;AActor&gt;</code></td><td>Actor spawned in the world for visuals. Leave empty for buff-only items.</td></tr><tr><td><code>InstanceClass</code></td><td><code>TSubclassOf&lt;USCEquipmentInstance&gt;</code></td><td>Custom runtime instance class. Falls back to <code>USCEquipmentInstance</code>.</td></tr><tr><td><code>ActionClasses</code></td><td><code>TArray&lt;TSubclassOf&lt;USCEquipmentAction&gt;&gt;</code></td><td>Behavior objects created on the instance at equip time.</td></tr><tr><td><code>SlotsToClearOnEquip</code></td><td><code>FGameplayTagContainer</code></td><td>Slots unequipped automatically before this item is placed.</td></tr><tr><td><code>RequiredTags</code></td><td><code>FGameplayTagContainer</code></td><td>Tags that must be present for the item to be usable.</td></tr><tr><td><code>BlockedTags</code></td><td><code>FGameplayTagContainer</code></td><td>Tags that block usage.</td></tr><tr><td><code>InputMappingContext</code></td><td><code>UInputMappingContext*</code></td><td>Enhanced Input context added to the local player while this item is active.</td></tr><tr><td><code>InputMappingPriority</code></td><td><code>int32</code></td><td>Priority passed to the Enhanced Input subsystem (default: 1).</td></tr><tr><td><code>InputBindings</code></td><td><code>TArray&lt;FSCEquipmentInputBinding&gt;</code></td><td>Maps input actions to dynamic action tags.</td></tr></tbody></table></div>
+<h4 id="fscequipmentinputbinding">FSCEquipmentInputBinding</h4>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+struct FSCEquipmentInputBinding
+{
+    UInputAction* InputAction;
+    bool          bRouteAllTriggerEvents;
+    ETriggerEvent TriggerEvent;
+    FGameplayTag  ActionTag;
+};</pre>
+<h3 id="42-uscequipmentinstance">4.2 USCEquipmentInstance</h3>
+<p><strong>File:</strong> <code>Objects/SCEquipmentInstance.h</code> | <strong>Base:</strong> <code>UObject</code></p>
+<p>Created by <code>USCEquipmentComponent</code> when a slot is filled. One instance exists per occupied slot. Subclass this to store runtime state (ammo, heat, durability).</p>
+<pre class="diagram">Initialize()
+     │
+     ▼
+  Equip()  ──────────────────────────────────────────────────────────────────►  Unequip()
+     │                                                                                │
+     ├─ Spawn &amp; attach visual actor                                                   ├─ OnUnequipped() [Blueprint hook]
+     ├─ Notify each USCEquipmentAction → OnEquipped()                                 ├─ Notify visual actor → OnUnequipped()
+     ├─ Notify visual actor → OnEquipped()                                            ├─ Notify each action → OnUnequipped()
+     └─ OnEquipped() [Blueprint hook]                                                 └─ Destroy visual actor</pre>
+<h4 id="public-api-instance">Public API</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Visibility</th><th>Description</th></tr></thead><tbody><tr><td><code>Initialize(Owner, Definition, Payload)</code></td><td>C++ Internal</td><td>Initializes the instance with targeting data. Do not call manually.</td></tr><tr><td><code>Equip()</code></td><td>Blueprint / C++</td><td>Spawns visual actors, attaches components, sets up behaviors.</td></tr><tr><td><code>Unequip()</code></td><td>Blueprint / C++</td><td>Tears down visual actors, destroys internal state.</td></tr><tr><td><code>ExecuteAction(ActionTag, IAInstance, Value)</code></td><td>Blueprint / C++</td><td>Dispatches the routed gameplay tag to running action logic.</td></tr><tr><td><code>OnEquipped()</code></td><td>BlueprintNativeEvent</td><td>Override hook called when the equip process is complete.</td></tr><tr><td><code>OnUnequipped()</code></td><td>BlueprintNativeEvent</td><td>Override hook called when the unequip process is started.</td></tr><tr><td><code>GetDefinition()</code></td><td>Blueprint Pure</td><td>Returns the source static configuration dataset.</td></tr><tr><td><code>GetPayload()</code></td><td>Blueprint Pure</td><td>Returns optional initialization parameter references.</td></tr></tbody></table></div>
+<h4 id="subclassing-example">Subclassing Example</h4>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyWeaponInstance.h
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Objects/SCEquipmentInstance.h"
+#include "MyWeaponInstance.generated.h"
+
+UCLASS(Blueprintable)
+class AMYCHARACTER_API UMyWeaponInstance : public USCEquipmentInstance
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(BlueprintReadWrite, Category = "Weapon")
+    int32 CurrentAmmo = 30;
+
+    virtual void OnEquipped_Implementation() override;
+    virtual void OnUnequipped_Implementation() override;
+};</pre>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyWeaponInstance.cpp
+#include "MyWeaponInstance.h"
+
+void UMyWeaponInstance::OnEquipped_Implementation()
+{
+    Super::OnEquipped_Implementation();
+}
+
+void UMyWeaponInstance::OnUnequipped_Implementation()
+{
+    Super::OnUnequipped_Implementation();
+}</pre>
+<h3 id="43-uscequipmentcomponent">4.3 USCEquipmentComponent</h3>
+<p><strong>File:</strong> <code>Components/SCEquipmentComponent.h</code> | <strong>Base:</strong> <code>UActorComponent</code></p>
+<p>The core component that manages slots and routes input commands across the system.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Blueprint</th><th>Description</th></tr></thead><tbody><tr><td><code>EquipDefinition(Def, Payload)</code></td><td>✅ Yes</td><td>Equips definition configurations and purges blocking configurations.</td></tr><tr><td><code>UnequipBySlot(SlotTag, bChildren)</code></td><td>✅ Yes</td><td>Unequips items inside the designated slot structure.</td></tr><tr><td><code>GetEquippedInstance(SlotTag)</code></td><td>✅ Yes</td><td>Returns active instance objects inside the queried slot.</td></tr><tr><td><code>TryInitializeEquipmentInput()</code></td><td>✅ Yes</td><td>Binds the cached enhanced input component structure.</td></tr></tbody></table></div>
+<h4 id="conflict-resolution-flow">Slot Conflict Resolution</h4>
+<pre class="diagram">EquipDefinition(PistolDef)
+       │
+       ├─ UnequipBySlot("Slot.Weapon.LeftHand")   ← from SlotsToClearOnEquip
+       ├─ UnequipBySlot("Slot.Weapon.RightHand")   ← existing item in target slot
+       ├─ NewInstance = NewObject&lt;USCEquipmentInstance&gt;(...)
+       ├─ NewInstance-&gt;Initialize(...)
+       ├─ NewInstance-&gt;Equip()
+       └─ BindEquipmentInputForSlot("Slot.Weapon.RightHand", PistolDef)</pre>
+<h3 id="44-uscequipmentaction">4.4 USCEquipmentAction</h3>
+<p><strong>File:</strong> <code>Objects/SCEquipmentAction.h</code> | <strong>Base:</strong> <code>UObject</code></p>
+<p>Instanced behavior objects managed inside <code>USCEquipmentInstance</code>. Actions isolate logic for tasks like firing, reloading, or toggling equipment. They use the specifiers: <code>Abstract</code>, <code>Blueprintable</code>, <code>EditInlineNew</code>, and <code>DefaultToInstanced</code>.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Signature</th><th>Description</th></tr></thead><tbody><tr><td><code>OnEquipped</code></td><td><code>(AActor*, USCEquipmentInstance*)</code></td><td>Called when equipping starts. Set up GAS properties and listeners.</td></tr><tr><td><code>OnUnequipped</code></td><td><code>(AActor*, USCEquipmentInstance*)</code></td><td>Called when unequipping starts. Clean up GAS and listeners.</td></tr><tr><td><code>CanExecuteAction</code></td><td><code>(AActor*, Instance*, Tag) -&gt; bool</code></td><td>Determines if this action can handle the provided execution tag.</td></tr><tr><td><code>ExecuteAction</code></td><td><code>(AActor*, Instance*, Tag, IA, Value) -&gt; bool</code></td><td>Executes the core action logic.</td></tr></tbody></table></div>
+<h4 id="action-cpp-example">C++ Action Example</h4>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyFireAction.h
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Objects/SCEquipmentAction.h"
+#include "MyFireAction.generated.h"
+
+UCLASS()
+class AMYCHARACTER_API UMyFireAction : public USCEquipmentAction
+{
+    GENERATED_BODY()
+
+public:
+    virtual bool CanExecuteAction_Implementation(AActor* Owner, USCEquipmentInstance* Instance, FGameplayTag Tag) const override;
+    virtual bool ExecuteAction_Implementation(AActor* Owner, USCEquipmentInstance* Instance, FGameplayTag Tag, const FInputActionInstance&amp; IAInstance, FInputActionValue Value) override;
+};</pre>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyFireAction.cpp
+#include "MyFireAction.h"
+#include "MyWeaponInstance.h"
+
+bool UMyFireAction::CanExecuteAction_Implementation(AActor* Owner, USCEquipmentInstance* Instance, FGameplayTag Tag) const
+{
+    static const FGameplayTag FireTag = FGameplayTag::RequestGameplayTag("Action.Fire");
+    return Tag.MatchesTagExact(FireTag);
+}
+
+bool UMyFireAction::ExecuteAction_Implementation(AActor* Owner, USCEquipmentInstance* Instance, FGameplayTag Tag, const FInputActionInstance&amp; IAInstance, FInputActionValue Value)
+{
+    UMyWeaponInstance* WeaponInstance = Cast&lt;UMyWeaponInstance&gt;(Instance);
+    if (!WeaponInstance || WeaponInstance-&gt;CurrentAmmo &lt;= 0)
+    {
+        return false;
+    }
+
+    --WeaponInstance-&gt;CurrentAmmo;
+    return true;
+}</pre>
+<h2 id="5-interfaces">5. Interfaces</h2>
+<h3 id="51-iscequipmentattachprovider">5.1 ISCEquipmentAttachProvider</h3>
+<p><strong>File:</strong> <code>Interfaces/SCEquipmentAttachProvider.h</code></p>
+<p>Implement on the actor that owns the <code>USCEquipmentComponent</code> to determine which attachment component to target based on slot tags:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+USceneComponent* GetEquipmentAttachComponent(FGameplayTag SlotTag) const;</pre>
+<p><strong>Fallback Chain:</strong> If the provider interface is absent or returns null, the system resolves components in this order:</p>
+<ol>
+<li><code>OwnerActor-&gt;GetRootComponent()</code> (cast to <code>USceneComponent</code>)</li>
+<li><code>OwnerActor-&gt;FindComponentByClass&lt;USceneComponent&gt;()</code></li>
+</ol>
+<h3 id="52-iuscequipmentactorinterface">5.2 IUSCEquipmentActorInterface</h3>
+<p><strong>File:</strong> <code>Interfaces/USCEquipmentActorInterface.h</code></p>
+<p>Implement on the spawned visual actor to receive lifecycle callbacks from the equipment system:</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Execution Condition</th></tr></thead><tbody><tr><td><code>OnEquipped(Instance)</code></td><td>Called after the visual actor attaches and <code>USCEquipmentInstance::Equip()</code> completes.</td></tr><tr><td><code>OnUnequipped()</code></td><td>Called before the visual actor is detached and destroyed during <code>Unequip()</code>.</td></tr><tr><td><code>OnEquipmentActionExecuted(Tag)</code></td><td>Fires when an action tag is routed through <code>ExecuteAction()</code>.</td></tr></tbody></table></div>
+<h2 id="6-input-system-integration">6. Input System Integration</h2>
+<p>The system integrates natively with UE5&#8217;s Enhanced Input plugin. Inputs are automatically registered during the equip lifecycle.</p>
+<pre class="diagram">[Player presses key]
+        │
+        ▼
+  Enhanced Input System
+        │  fires event for UInputAction (e.g. IA_Fire)
+        ▼
+  USCEquipmentComponent::HandleEquipmentInput(FInputActionInstance)
+        │  looks up InputRouteMap by UInputAction pointer
+        │  finds: [ { SlotTag = "Slot.Weapon.RightHand", ActionTag = "Action.Fire" } ]
+        ▼
+  USCEquipmentComponent::ExecuteEquipmentAction(SlotTag, ActionTag, ...)
+        │
+        ▼
+  USCEquipmentInstance::ExecuteAction(ActionTag, ...)
+        │  iterates Actions[]
+        ▼
+  USCEquipmentAction::CanExecuteAction()  →  true?
+        │
+        ▼
+  USCEquipmentAction::ExecuteAction()</pre>
+<h3 id="configuring-input-in-the-definition-asset">Configuring Input inside Equipment Definitions</h3>
+<pre>InputMappingContext:   IMC_Pistol
+
+InputBindings:
+  [0]  InputAction:             IA_Fire
+       bRouteAllTriggerEvents:  true
+       ActionTag:               Action.Fire
+
+  [1]  InputAction:             IA_Reload
+       bRouteAllTriggerEvents:  false
+       TriggerEvent:            Triggered
+       ActionTag:               Action.Reload</pre>
+<h3 id="multi-slot-input-sharing">Multi-Slot Input Sharing</h3>
+<p>If two equipped items reference the same <code>UInputAction</code> asset, the event is dispatched to <strong>both slots</strong>. The internal route mapping handles multiple routes per action, removing them independently when unequipping.</p>
+<h3 id="input-lifecycle-summary">Input Lifecycle Summary</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>System Event</th><th>Resulting Action</th></tr></thead><tbody><tr><td><code>EquipDefinition()</code></td><td><code>InputMappingContext</code> is injected into the Player Subsystem; input listeners are registered.</td></tr><tr><td><code>UnequipBySlot()</code></td><td>The mapping context is removed and slot routes are cleared. Shared delegates remain active for other slots.</td></tr><tr><td><code>SetupEquipmentInputComponent()</code></td><td>Any already-equipped items are synchronized and bound immediately.</td></tr></tbody></table></div>
+<h2 id="7-extending-the-system">7. Extending the System</h2>
+<h3 id="custom-equipment-instance">Custom Equipment Instances</h3>
+<p>Subclass <code>USCEquipmentInstance</code> to manage specific item properties:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyMeleeInstance.h
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Objects/SCEquipmentInstance.h"
+#include "MyMeleeInstance.generated.h"
+
+UCLASS(Blueprintable)
+class AMYCHARACTER_API UMyMeleeInstance : public USCEquipmentInstance
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(BlueprintReadWrite, Category = "Melee")
+    float SwingProgress = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Melee")
+    bool bIsComboActive = false;
+};</pre>
+<h3 id="custom-equipment-definition">Custom Equipment Definitions</h3>
+<p>Subclass <code>USCEquipmentDefinition</code> to expose designer properties for categories of equipment:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// MyFirearmDefinition.h
+#pragma once
+
+#include "CoreMinimal.h"
+#include "DataAssets/SCEquipmentDefinition.h"
+#include "MyFirearmDefinition.generated.h"
+
+UCLASS(BlueprintType)
+class AMYCHARACTER_API UMyFirearmDefinition : public USCEquipmentDefinition
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(EditDefaultsOnly, Category = "Firearm")
+    int32 MagazineCapacity = 30;
+
+    UPROPERTY(EditDefaultsOnly, Category = "Firearm")
+    float FireCooldownSeconds = 0.1f;
+};</pre>
+<h3 id="using-the-payload-object">Using the Payload Object</h3>
+<p>The system supports passing arbitrary runtime context during the equip cycle:</p>
+<pre>// E.g., passing inventory item structures to equipment instances
+EquipmentComponent-&gt;EquipDefinition(PistolDefinition, InventoryItemPayload);</pre>
+<h2 id="8-common-patterns-recipes">8. Common Patterns &amp; Recipes</h2>
+<h3 id="pattern-1-two-handed-weapon-clears-both-hand-slots">Pattern 1 — Two-Handed Weapons</h3>
+<p>Configure two-handed equipment definitions to automatically clear both hand slots upon equipping:</p>
+<pre>SlotTag:             Slot.Weapon.TwoHanded
+SlotsToClearOnEquip: [ Slot.Weapon.RightHand, Slot.Weapon.LeftHand ]</pre>
+<h3 id="pattern-2-querying-the-active-item-from-another-system">Pattern 2 — Querying Active Equipment</h3>
+<p>External systems (like UIs or abilities) can query active equipment information directly through slot configurations:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+if (USCEquipmentInstance* Inst = EquipmentComponent-&gt;GetEquippedInstance(RightHandSlotTag))
+{
+    if (UMyWeaponInstance* Weapon = Cast&lt;UMyWeaponInstance&gt;(Inst))
+    {
+        HUDWidget-&gt;SetAmmoCount(Weapon-&gt;CurrentAmmo);
+    }
+}</pre>
+<h3 id="pattern-3-triggering-an-action-without-input">Pattern 3 — Executing Actions Without Input</h3>
+<p>Useful for executing equipment actions from Animation Notifies, Ability Tasks, or server-side events:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+FInputActionValue DummyValue;
+FInputActionInstance DummyInstance;
+
+EquipmentComponent-&gt;ExecuteEquipmentAction(
+    FGameplayTag::RequestGameplayTag("Slot.Weapon.RightHand"),
+    FGameplayTag::RequestGameplayTag("Action.Fire"),
+    DummyInstance,
+    DummyValue
+);</pre>
+<h3 id="pattern-4-invisible-buff-only-equipment">Pattern 4 — Invisible / Buff-Only Equipment</h3>
+<p>Leave <code>VisualActorClass</code> empty. The system will still create instances and action objects. Use <code>OnEquipped</code> / <code>OnUnequipped</code> to apply or remove active attributes, such as GAS Gameplay Effects:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+void UMyArmorBuffAction::OnEquipped_Implementation(AActor* Owner, USCEquipmentInstance* Instance)
+{
+    if (UAbilitySystemComponent* ASC = Owner-&gt;FindComponentByClass&lt;UAbilitySystemComponent&gt;())
+    {
+        ArmorEffectHandle = ASC-&gt;ApplyGameplayEffectToSelf(...);
+    }
+}
+
+void UMyArmorBuffAction::OnUnequipped_Implementation(AActor* Owner, USCEquipmentInstance* Instance)
+{
+    if (UAbilitySystemComponent* ASC = Owner-&gt;FindComponentByClass&lt;UAbilitySystemComponent&gt;())
+    {
+        ASC-&gt;RemoveActiveGameplayEffect(ArmorEffectHandle);
+    }
+}</pre>
+<h3 id="pattern-5-late-input-initialization-networked-pawns">Pattern 5 — Late Input Initialization</h3>
+<p>On networked pawns, the controller input component may not be ready at equip time. <code>TryInitializeEquipmentInput()</code> is safe to call multiple times to synchronize equipped items:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+void AMyCharacter::PossessedBy(AController* NewController)
+{
+    Super::PossessedBy(NewController);
+    EquipmentComponent-&gt;TryInitializeEquipmentInput();
+}
+
+void AMyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+    Super::SetupPlayerInputComponent(PlayerInputComponent);
+    EquipmentComponent-&gt;TryInitializeEquipmentInput();
+}</pre>
+<h3 id="pattern-6-unequipping-all-weapons-in-a-category">Pattern 6 — Category-Wide Unequipping</h3>
+<p>Unequip entire categories of slots simultaneously by enabling <code>bIncludeChildren</code> with parent tags:</p>
+<pre>// Copyright (c) 2026 SuspectCrow. All rights reserved.
+
+// Unequips RightHand, LeftHand, TwoHanded, etc.
+EquipmentComponent-&gt;UnequipBySlot(
+    FGameplayTag::RequestGameplayTag("Slot.Weapon"),
+    true
+);</pre>
+</article>
+<nav class="toc" aria-labelledby="toc-title">
+  <h2 id="toc-title">On this page</h2>
+  <ol>
+    <li><a href="#1-overview">1. Overview</a></li>
+    <li><a href="#2-architecture">2. Architecture</a></li>
+    <li><a href="#3-quick-start">3. Quick Start</a></li>
+    <li><a href="#4-core-classes">4. Core Classes</a></li>
+    <li><a href="#5-interfaces">5. Interfaces</a></li>
+    <li><a href="#6-input-system-integration">6. Input System Integration</a></li>
+    <li><a href="#7-extending-the-system">7. Extending the System</a></li>
+    <li><a href="#8-common-patterns-recipes">8. Common Patterns &amp; Recipes</a></li>
+  </ol>
+</nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2027 SuspectCrow</span>
+    <div class="social">
+      <a href="https://github.com/SuspectCrow">GitHub</a>
+      <a href="https://www.youtube.com/@SuspectCrow/videos">YouTube</a>
+      <a href="https://suspectcrow.itch.io/">itch.io</a>
+      <a href="https://www.instagram.com/suspectcrow/">Instagram</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

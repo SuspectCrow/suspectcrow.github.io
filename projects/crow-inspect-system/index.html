@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crow Inspect System | SuspectCrow</title>
+<meta name="description" content="Pick up an object, turn it in 3D and zoom in. All of it is set up from one data asset.">
+<meta name="theme-color" content="#141413">
+<link rel="canonical" href="https://suspectcrow.github.io/projects/crow-inspect-system/">
+<meta property="og:title" content="Crow Inspect System">
+<meta property="og:description" content="Pick up an object, turn it in 3D and zoom in. All of it is set up from one data asset.">
+<meta property="og:url" content="https://suspectcrow.github.io/projects/crow-inspect-system/">
+<meta property="og:image" content="https://suspectcrow.github.io/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/img/icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono&display=swap">
+<link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap head">
+  <a class="brand" href="/"><img src="/img/logo.png" alt="" width="52" height="52">SuspectCrow</a>
+  <nav aria-label="Main">
+    <a href="/#projects">Projects</a>
+    <a href="/#about">About</a>
+    <a href="/#contact">Contact</a>
+    <a class="lang" href="/tr/" lang="tr" hreflang="tr">Türkçe</a>
+  </nav>
+</header>
+
+<main class="wrap doc" id="main">
+<header>
+  <a class="more" href="/#projects">All projects</a>
+  <h1>Crow Inspect System</h1>
+  <p>Pick up an object, turn it in 3D and zoom in. All of it is set up from one data asset.</p>
+</header>
+<article class="text">
+<p><strong>Module:</strong> <code>CrowInspectSystem</code> | <strong>Engine:</strong> Unreal Engine 5.6 | <strong>© 2026 SuspectCrow</strong></p>
+<h2 id="1-overview">1. Overview</h2>
+<p>The Crow Inspect System provides a <strong>turn-and-zoom object inspection</strong> mechanic for Unreal Engine 5. It lets players pick up a world actor, rotate it freely in 3D, zoom in or out, and exit inspection — all driven by a data asset with zero per-item C++ code.</p>
+<h3 id="design-goals">Design Goals</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Goal</th><th>How the System Achieves It</th></tr></thead><tbody><tr><td><strong>No per-item code</strong></td><td>All input configuration lives in <code>USCInspectConfig</code>; inspectable actors only need a component and an interface</td></tr><tr><td><strong>Two-sided</strong></td><td>Player logic and object logic are cleanly separated into two components that communicate via a narrow API</td></tr><tr><td><strong>Rotation without gimbal lock</strong></td><td>Yaw is applied in world space; pitch is applied in local space</td></tr><tr><td><strong>Flexible zoom</strong></td><td>Two independent zoom modes — component translation or <code>SceneCaptureComponent2D</code> FOV</td></tr><tr><td><strong>Extensible input</strong></td><td>Any number of extra action tags can be routed through <code>FSCInspectInputBinding</code> and surfaced as Blueprint delegates</td></tr></tbody></table></div>
+<h2 id="2-architecture">2. Architecture</h2>
+<p>The system has two sides: a <strong>player side</strong> that lives on the <code>PlayerController</code> and an <strong>object side</strong> that lives on each inspectable actor.</p>
+<pre class="diagram">┌───────────────────────────────────────────┐
+│            APlayerController              │
+│                                           │
+│  ┌─────────────────────────────────────┐  │
+│  │    USCPlayerInspectComponent        │  │
+│  │                                     │  │
+│  │  StartInspect(TargetActor)          │  │
+│  │    │                                │  │
+│  │    ├── ISCInspectableInterface ─────┼──┼──► GetInspectableObjectComponent()
+│  │    │                                │  │
+│  │    └── ActiveInspectComponent ──────┼──┼──► USCInspectableObjectComponent
+│  │                                     │  │         │
+│  │  HandleEquipmentInput()             │  │         ├─ ApplyRotation()
+│  │    └── OnInspectActionExecuted ─────┼──┼──►      ├─ ApplyZoom()
+│  └─────────────────────────────────────┘  │         └─ ResetTransform()
+│                                           │
+│  USCInspectConfig (data asset)            │
+│    ├─ InspectMappingContext               │
+│    ├─ LookAction / ZoomAction / ...       │
+│    └─ InputBindings[]                     │
+└───────────────────────────────────────────┘
+
+                           ▲
+                           │  implements
+              ┌────────────────────────────┐
+              │  Inspectable World Actor   │
+              │  ISCInspectableInterface   │
+              │  USCInspectableObjectComponent │
+              │    ├─ TargetComponent      │
+              │    ├─ CaptureComponent     │
+              │    └─ Delegates            │
+              └────────────────────────────┘</pre>
+<h3 id="inspection-session-lifecycle">Inspection Session Lifecycle</h3>
+<pre class="diagram">StartInspect(Actor)
+     │
+     ├─ Resolve USCInspectableObjectComponent via ISCInspectableInterface
+     ├─ BeginInspectMode()   → enables scene capture (if configured)
+     ├─ BindInputActions()   → adds InspectMappingContext, binds delegates
+     └─ OnInspectStarted.Broadcast(Actor)
+
+          [Player rotates / zooms / triggers custom actions]
+
+EndInspect()
+     ├─ ResetTransform()     → restores initial transform, zeros zoom
+     ├─ EndInspectMode()     → disables scene capture
+     ├─ ActiveInspectComponent = nullptr
+     ├─ OnInspectEnded.Broadcast()
+     └─ UnbindInputActions() → removes mapping context, clears all bindings</pre>
+<h2 id="3-quick-start">3. Quick Start</h2>
+<h3 id="step-1-add-uscplayerinspectcomponent-to-your-playercontroller">Step 1 — Add USCPlayerInspectComponent to Your PlayerController</h3>
+<blockquote>
+<p><strong>Important:</strong> This component must be owned by an <code>APlayerController</code>, not a Pawn or Character, because it casts <code>GetOwner()</code> to <code>APlayerController</code> to reach the input component.</p>
+</blockquote>
+<pre>// MyPlayerController.h
+#include "Components/SCPlayerInspectComponent.h"
+UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+TObjectPtr&lt;USCPlayerInspectComponent&gt; InspectComponent;</pre>
+<pre>// MyPlayerController.cpp — constructor
+InspectComponent = CreateDefaultSubobject&lt;USCPlayerInspectComponent&gt;(TEXT("InspectComponent"));</pre>
+<h3 id="step-2-create-a-uscinspectconfig-data-asset">Step 2 — Create a USCInspectConfig Data Asset</h3>
+<p>In the Content Browser: <strong>Right-click → Miscellaneous → Data Asset → USCInspectConfig</strong></p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Example Value</th></tr></thead><tbody><tr><td><code>InspectMappingContext</code></td><td><code>IMC_Inspect</code></td></tr><tr><td><code>LookAction</code></td><td><code>IA_Inspect_Look</code> (2D Axis)</td></tr><tr><td><code>ZoomAction</code></td><td><code>IA_Inspect_Zoom</code> (1D Axis / Mouse Wheel)</td></tr><tr><td><code>ResetAction</code></td><td><code>IA_Inspect_Reset</code> (Digital)</td></tr><tr><td><code>ExitAction</code></td><td><code>IA_Inspect_Exit</code> (Digital)</td></tr></tbody></table></div>
+<p>Assign this asset in the component&#8217;s <code>Inspect Config</code> property via the Details panel on your PlayerController Blueprint.</p>
+<h3 id="step-3-set-up-an-inspectable-actor">Step 3 — Set Up an Inspectable Actor</h3>
+<p>Add <code>USCInspectableObjectComponent</code> to your prop Blueprint and implement <code>ISCInspectableInterface</code>:</p>
+<pre>// MyInspectableProp.h
+#include "Interfaces/SCInspectableInterface.h"
+#include "Components/SCInspectableObjectComponent.h"
+UCLASS()
+class AMyInspectableProp : public AActor, public ISCInspectableInterface
+{
+    GENERATED_BODY()
+    UPROPERTY(VisibleAnywhere)
+    TObjectPtr&lt;USCInspectableObjectComponent&gt; InspectableComponent;
+    virtual USCInspectableObjectComponent* GetInspectableObjectComponent_Implementation() const override
+    {
+        return InspectableComponent;
+    }
+};</pre>
+<p>This is also straightforward to do entirely in Blueprint: add the component, implement the interface, and return the component reference from <code>GetInspectableObjectComponent</code>.</p>
+<h3 id="step-4-trigger-inspection-from-gameplay-code">Step 4 — Trigger Inspection from Gameplay Code</h3>
+<pre>// Example: called from an interaction system when the player presses "Use"
+void AMyPlayerController::OnInteract(AActor* HitActor)
+{
+    InspectComponent-&gt;StartInspect(HitActor);
+}</pre>
+<p><strong>Blueprint:</strong> Call the <code>Start Inspect</code> node on the Inspect Component and pass the actor the player is looking at.</p>
+<h2 id="4-core-classes">4. Core Classes</h2>
+<h3 id="41-uscinspectconfig">4.1 USCInspectConfig</h3>
+<p><strong>File:</strong> <code>DataAssets/SCInspectConfig.h</code> | <strong>Base:</strong> <code>UPrimaryDataAsset</code></p>
+<p>Read-only data asset that configures the entire inspection session. Assign one instance to every <code>USCPlayerInspectComponent</code>.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>InspectMappingContext</code></td><td><code>UInputMappingContext*</code></td><td>Added to the local player subsystem when inspection begins; removed on end.</td></tr><tr><td><code>LookAction</code></td><td><code>UInputAction*</code></td><td>2D Axis action. Drives <code>ApplyRotation(FVector2D)</code> — X maps to yaw, Y to pitch.</td></tr><tr><td><code>ZoomAction</code></td><td><code>UInputAction*</code></td><td>1D Axis action. Drives <code>ApplyZoom(float)</code>. Bind to mouse wheel or a stick axis.</td></tr><tr><td><code>ResetAction</code></td><td><code>UInputAction*</code></td><td>Digital action. Calls <code>ResetTransform()</code> on the active object component.</td></tr><tr><td><code>ExitAction</code></td><td><code>UInputAction*</code></td><td>Digital action. Calls <code>EndInspect()</code> and clears all input bindings.</td></tr><tr><td><code>InputBindings</code></td><td><code>TArray&lt;FSCInspectInputBinding&gt;</code></td><td>Optional extra actions routed as <code>FGameplayTag</code> signals via <code>OnInspectActionExecuted</code>.</td></tr></tbody></table></div>
+<h4 id="fscinspectinputbinding">FSCInspectInputBinding</h4>
+<pre>struct FSCInspectInputBinding
+{
+    UInputAction* InputAction;            // The UE5 Input Action asset
+    bool          bRouteAllTriggerEvents; // true → Started, Triggered, Completed, Canceled
+    ETriggerEvent TriggerEvent;           // Used only when bRouteAllTriggerEvents is false
+    FGameplayTag  ActionTag;              // Tag broadcast via OnInspectActionExecuted
+};</pre>
+<h3 id="42-uscplayerinspectcomponent">4.2 USCPlayerInspectComponent</h3>
+<p><strong>File:</strong> <code>Components/SCPlayerInspectComponent.h</code> | <strong>Base:</strong> <code>UActorComponent</code></p>
+<p>The player-side controller for a single inspection session. Holds a reference to the currently active <code>USCInspectableObjectComponent</code> and manages all Enhanced Input bindings.</p>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Blueprint</th><th>Description</th></tr></thead><tbody><tr><td><code>StartInspect(TargetActor)</code></td><td>✅ Callable</td><td>Resolves the object component via <code>ISCInspectableInterface</code>, starts the session, and binds input.</td></tr><tr><td><code>EndInspect()</code></td><td>✅ Callable</td><td>Resets the object transform, ends the session, and unbinds all input.</td></tr><tr><td><code>ExecuteLook(FVector2D)</code></td><td>✅ Callable</td><td>Directly drives rotation. Useful for non-input triggers (e.g., touch drag in a UI widget).</td></tr><tr><td><code>ExecuteZoom(float)</code></td><td>✅ Callable</td><td>Directly drives zoom.</td></tr><tr><td><code>ExecuteReset()</code></td><td>✅ Callable</td><td>Directly triggers a transform reset without ending the session.</td></tr></tbody></table></div>
+<h4 id="player-delegates">Delegates</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Delegate</th><th>Signature</th><th>Fired When</th></tr></thead><tbody><tr><td><code>OnInspectStarted</code></td><td><code>(AActor* InspectedActor)</code></td><td><code>StartInspect</code> succeeds and the session is active.</td></tr><tr><td><code>OnInspectEnded</code></td><td><code>()</code></td><td><code>EndInspect</code> is called and the session is torn down.</td></tr><tr><td><code>OnInspectActionExecuted</code></td><td><code>(FGameplayTag, FInputActionInstance, FInputActionValue)</code></td><td>A custom <code>InputBindings</code> entry fires.</td></tr></tbody></table></div>
+<h3 id="43-uscinspectableobjectcomponent">4.3 USCInspectableObjectComponent</h3>
+<p><strong>File:</strong> <code>Components/SCInspectableObjectComponent.h</code> | <strong>Base:</strong> <code>UActorComponent</code></p>
+<p>The object-side component. It controls which scene component gets rotated and zoomed, and it fires delegates so Blueprints can react to state changes.</p>
+<h4 id="object-properties">Configuration Properties</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Property</th><th>Default</th><th>Description</th></tr></thead><tbody><tr><td><code>TargetComponentTag</code></td><td><code>NAME_None</code></td><td>If set, <code>BeginPlay</code> searches all <code>USceneComponent</code>s on the owner for one with this tag and uses it as the rotate/zoom target. Falls back to the root component.</td></tr><tr><td><code>RotationSpeed</code></td><td><code>2.0</code></td><td>Degrees-per-unit multiplier applied to the input axis before rotation.</td></tr><tr><td><code>ZoomSpeed</code></td><td><code>10.0</code></td><td>Units-per-unit multiplier applied to the zoom axis.</td></tr><tr><td><code>ZoomLimits</code></td><td><code>(-50, 50)</code></td><td>Min and max values for <code>CurrentZoomLevel</code>. Both the component-translation and FOV zoom modes clamp to this range.</td></tr><tr><td><code>bUseSceneCapture</code></td><td><code>false</code></td><td>Activates the <code>CaptureComponent</code> on <code>BeginInspectMode</code> and deactivates it on <code>EndInspectMode</code>.</td></tr><tr><td><code>bUseSceneCaptureForZoom</code></td><td><code>false</code></td><td>When <code>true</code>, zoom adjusts <code>CaptureComponent-&gt;FOVAngle</code>. When <code>false</code>, zoom translates the target component.</td></tr><tr><td><code>CaptureComponent</code></td><td><code>nullptr</code></td><td>Reference to a <code>USceneCaptureComponent2D</code> that must be set up (in Blueprint or C++) before play. Exposed as <code>BlueprintReadWrite</code>.</td></tr></tbody></table></div>
+<h4 id="object-api">Public API</h4>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Method</th><th>Description</th></tr></thead><tbody><tr><td><code>BeginInspectMode()</code></td><td>Enables the capture component and restricts its render list to the owning actor.</td></tr><tr><td><code>EndInspectMode()</code></td><td>Disables the capture component and removes the actor from the show-only list.</td></tr><tr><td><code>ApplyRotation(FVector2D)</code></td><td>Applies yaw (X, world up) and pitch (Y, local right) to the target component.</td></tr><tr><td><code>ApplyZoom(float)</code></td><td>Adjusts zoom via FOV or component translation depending on <code>bUseSceneCaptureForZoom</code>.</td></tr><tr><td><code>ResetTransform()</code></td><td>Restores the target component to its <code>BeginPlay</code> relative transform and zeroes <code>CurrentZoomLevel</code>.</td></tr><tr><td><code>ReportActionTag(FGameplayTag)</code></td><td>Manually fires <code>OnActionExecuted</code>. Use from Blueprints to surface custom events back to listeners.</td></tr><tr><td><code>SetTargetComponent(USceneComponent*)</code></td><td>Overrides the target component at runtime and re-caches <code>InitialTransform</code> from its current transform.</td></tr></tbody></table></div>
+<h3 id="44-iscinspectableinterface">4.4 ISCInspectableInterface</h3>
+<p><strong>File:</strong> <code>Interfaces/SCInspectableInterface.h</code></p>
+<p>A minimal interface implemented by any actor that can be inspected. Its sole purpose is to expose the actor&#8217;s <code>USCInspectableObjectComponent</code> without requiring a direct cast.</p>
+<pre>USCInspectableObjectComponent* GetInspectableObjectComponent() const;</pre>
+<p>Implement this in C++ or Blueprint. The simplest implementation just returns the component reference:</p>
+<pre>// Blueprint implementation (override GetInspectableObjectComponent)
+// → Return value: InspectableComponent (variable reference)
+// C++ implementation
+USCInspectableObjectComponent* AMyProp::GetInspectableObjectComponent_Implementation() const
+{
+    return InspectableComponent;
+}</pre>
+<h2 id="5-delegates-reference">5. Delegates Reference</h2>
+<h3 id="player-side-uscplayerinspectcomponent">Player Side — USCPlayerInspectComponent</h3>
+<pre class="diagram">OnInspectStarted       (AActor* InspectedActor)
+  └── Fired once per session start. Use to: open inspect UI, lock camera, hide HUD.
+
+OnInspectEnded         ()
+  └── Fired once per session end. Use to: close inspect UI, restore camera, show HUD.
+
+OnInspectActionExecuted (FGameplayTag ActionTag, FInputActionInstance, FInputActionValue)
+  └── Fired for each FSCInspectInputBinding entry in USCInspectConfig.
+      Use to: trigger examine animations, play audio cues, update inspection notes UI.</pre>
+<h3 id="object-side-uscinspectableobjectcomponent">Object Side — USCInspectableObjectComponent</h3>
+<pre class="diagram">OnRotationChanged      (FRotator NewRotation)
+  └── Fired every frame while the player is moving the mouse/stick.
+      Use to: update a rotation readout in a debug UI.
+
+OnZoomChanged          (float CurrentZoomLevel)
+  └── Fired in component-translation zoom mode only (not when bUseSceneCaptureForZoom).
+      Use to: show a zoom percentage indicator.
+
+OnTransformReset       ()
+  └── Fired after ResetTransform. Use to: snap UI back to its initial state.
+
+OnActionExecuted       (FGameplayTag ActionTag)
+  └── Fired by ReportActionTag. Use to: react to custom actions from the player side.</pre>
+<h2 id="6-input-system-integration">6. Input System Integration</h2>
+<h3 id="how-input-flows-through-the-system">How Input Flows Through the System</h3>
+<pre class="diagram">[Player input event]
+        │
+        ▼
+  Enhanced Input  (InspectMappingContext is active)
+        │
+        ├─ LookAction   → Input_Look()   → ExecuteLook()   → ActiveInspectComponent-&gt;ApplyRotation()
+        ├─ ZoomAction   → Input_Zoom()   → ExecuteZoom()   → ActiveInspectComponent-&gt;ApplyZoom()
+        ├─ ResetAction  → Input_Reset()  → ExecuteReset()  → ActiveInspectComponent-&gt;ResetTransform()
+        ├─ ExitAction   → Input_Exit()   → EndInspect()
+        │
+        └─ Custom InputBindings
+                │
+                ▼
+         HandleInspectInput(FInputActionInstance)
+                │   looks up InputRouteMap by UInputAction*
+                ▼
+         OnInspectActionExecuted.Broadcast(ActionTag, Instance, Value)</pre>
+<h3 id="configuring-extra-input-bindings">Configuring Extra Input Bindings</h3>
+<pre>InspectConfig → InputBindings:
+  [0]  InputAction:             IA_Inspect_Flip
+       bRouteAllTriggerEvents:  false
+       TriggerEvent:            Triggered
+       ActionTag:               Inspect.Action.Flip
+
+  [1]  InputAction:             IA_Inspect_Highlight
+       bRouteAllTriggerEvents:  true   ← routes Started + Triggered + Completed + Canceled
+       ActionTag:               Inspect.Action.Highlight</pre>
+<p>Bind to <code>OnInspectActionExecuted</code> in Blueprint to react to these tags:</p>
+<pre class="diagram">OnInspectActionExecuted(ActionTag, ...)
+  ├─ If ActionTag == Inspect.Action.Flip   → play flip animation on prop
+  └─ If ActionTag == Inspect.Action.Highlight → enable emissive material</pre>
+<h2 id="7-zoom-modes">7. Zoom Modes</h2>
+<p>The component supports two distinct zoom behaviors, selected per-object via the <code>bUseSceneCaptureForZoom</code> toggle.</p>
+<h3 id="mode-a-component-translation">Mode A — Component Translation (Default)</h3>
+<p><code>bUseSceneCaptureForZoom = false</code></p>
+<p>The target component&#8217;s relative location is offset along its <strong>forward vector</strong> relative to the <code>InitialTransform</code> origin:</p>
+<pre>NewLocation = InitialTransform.Location + (TargetComponent.ForwardVector × CurrentZoomLevel)</pre>
+<p><code>CurrentZoomLevel</code> starts at <code>0</code> and is clamped to <code>[ZoomLimits.X, ZoomLimits.Y]</code> on every zoom input. <code>OnZoomChanged</code> fires after each update.</p>
+<h3 id="mode-b-scene-capture-fov">Mode B — Scene Capture FOV</h3>
+<p><code>bUseSceneCaptureForZoom = true</code></p>
+<p>The zoom level is written directly to <code>CaptureComponent-&gt;FOVAngle</code> instead of moving the mesh:</p>
+<pre>CaptureComponent-&gt;FOVAngle = Clamp(CurrentZoomLevel + (ZoomAxis × ZoomSpeed), ZoomLimits.X, ZoomLimits.Y)</pre>
+<p><code>OnZoomChanged</code> is <strong>not</strong> fired in this mode (zoom is visual-only at the capture level). Use this when inspection is rendered <strong>into a Render Target</strong> displayed in a UI widget.</p>
+<blockquote>
+<p><strong>Note:</strong> Configure <code>ZoomLimits</code> carefully in FOV mode. Typical FOV values range from 10° (tight zoom) to 90° (wide). Setting <code>ZoomLimits = (10, 90)</code> with <code>ZoomSpeed = 1</code> gives one degree per scroll tick.</p>
+</blockquote>
+<h2 id="8-scene-capture-integration">8. Scene Capture Integration</h2>
+<p>When <code>bUseSceneCapture = true</code>, the system manages a <code>USceneCaptureComponent2D</code> to render only the inspected object into a Render Target.</p>
+<h3 id="required-setup">Required Setup</h3>
+<ol>
+<li>Add a <code>USceneCaptureComponent2D</code> to the inspectable actor in Blueprint.</li>
+<li>Assign it to the <code>CaptureComponent</code> variable on <code>USCInspectableObjectComponent</code>.</li>
+<li>Point the capture component at a <code>UTextureRenderTarget2D</code> asset.</li>
+<li>Display the render target in a UMG widget (e.g., an <code>Image</code> with a <code>Material</code> that samples the render target).</li>
+</ol>
+<h3 id="what-the-system-does-automatically">What the System Does Automatically</h3>
+<div class="scroll" tabindex="0"><table><thead><tr><th>Event</th><th>System Action</th></tr></thead><tbody><tr><td><code>BeginInspectMode()</code></td><td>Enables tick, sets <code>bCaptureEveryFrame = true</code>, switches to <code>PRM_UseShowOnlyList</code>, adds the owner to <code>ShowOnlyActors</code>.</td></tr><tr><td><code>EndInspectMode()</code></td><td>Disables tick, sets <code>bCaptureEveryFrame = false</code>, removes the owner from <code>ShowOnlyActors</code>.</td></tr></tbody></table></div>
+<p>Using <code>PRM_UseShowOnlyList</code> ensures the render target shows <strong>only</strong> the inspected actor, not the rest of the scene — no post-process or lighting bleed from the environment.</p>
+<h2 id="9-common-patterns-recipes">9. Common Patterns &amp; Recipes</h2>
+<h3 id="pattern-1-open-close-an-inspect-ui-on-session-events">Pattern 1 — Open/Close an Inspect UI on Session Events</h3>
+<pre class="diagram">// In a UMG widget or HUD Blueprint:
+
+BeginPlay
+  └── GetPlayerController → InspectComponent → Bind OnInspectStarted → OnInspectEnded
+
+OnInspectStarted(InspectedActor)
+  └── Set InspectPanel Visibility = Visible
+      Set ItemNameText = InspectedActor.GetName()
+
+OnInspectEnded
+  └── Set InspectPanel Visibility = Collapsed</pre>
+<h3 id="pattern-2-drive-inspection-from-a-touch-drag">Pattern 2 — Drive Inspection from a Touch Drag (Mobile)</h3>
+<p><code>ExecuteLook</code> and <code>ExecuteZoom</code> are fully callable from Blueprint without going through Enhanced Input, so a touch widget can drive inspection directly:</p>
+<pre>// UMG Widget — OnMouseMove or Touch input
+DeltaPosition = CurrentTouchPosition - LastTouchPosition
+PlayerController → InspectComponent → ExecuteLook(DeltaPosition × Sensitivity)</pre>
+<h3 id="pattern-3-per-object-targetcomponenttag">Pattern 3 — Per-Object TargetComponentTag</h3>
+<p>For an actor whose root component should not rotate (e.g., a physics-simulated base), tag the display mesh and point the component at it:</p>
+<pre>// In the inspectable actor Blueprint:
+// Add tag "InspectMesh" to the StaticMeshComponent (not the root)
+
+// In USCInspectableObjectComponent Details:
+TargetComponentTag = "InspectMesh"</pre>
+<p>At <code>BeginPlay</code>, the system finds and caches that mesh. All rotation and zoom applies to it, leaving the root component untouched.</p>
+<h3 id="pattern-4-override-the-target-component-at-runtime">Pattern 4 — Override the Target Component at Runtime</h3>
+<p>Useful for actors that swap meshes (e.g., showing a damaged vs. pristine version):</p>
+<pre>// When the player repairs the item:
+USCInspectableObjectComponent* InspectComp =
+    Cast&lt;USCInspectableObjectComponent&gt;(
+        Actor-&gt;GetComponentByClass(USCInspectableObjectComponent::StaticClass()));
+if (InspectComp)
+{
+    InspectComp-&gt;SetTargetComponent(RepairedMeshComponent);
+    // InitialTransform is re-cached from RepairedMeshComponent's current transform
+}</pre>
+<h3 id="pattern-5-custom-action-flip-the-object">Pattern 5 — Custom Action: Flip the Object</h3>
+<p>Add an <code>FSCInspectInputBinding</code> in the config asset:</p>
+<pre>InputAction:  IA_Inspect_Flip
+ActionTag:    Inspect.Action.Flip
+bRouteAll:    false
+TriggerEvent: Triggered</pre>
+<p>In the <strong>player-side</strong> Blueprint (bound to <code>OnInspectActionExecuted</code>):</p>
+<pre class="diagram">OnInspectActionExecuted(ActionTag, ...)
+  ├─ ActionTag == Inspect.Action.Flip?
+  └─ YES → Call ExecuteLook(FVector2D(0, 180))   ← instant 180° pitch flip</pre>
+<p>Or, if you want the actor to animate its own flip, call <code>ReportActionTag</code> from within the object Blueprint after receiving <code>OnInspectActionExecuted</code> to feed <code>OnActionExecuted</code> on the object side.</p>
+<h3 id="pattern-6-safe-call-without-interface-check">Pattern 6 — Safe Call Without Interface Check</h3>
+<p><code>StartInspect</code> does the interface check internally, so you can call it directly on any actor from an interaction trace:</p>
+<pre>void AMyPlayerController::OnPrimaryInteract()
+{
+    AActor* HitActor = GetActorUnderCrosshair(); // your trace logic
+    // Safe — does nothing if HitActor doesn't implement ISCInspectableInterface
+    InspectComponent-&gt;StartInspect(HitActor);
+}</pre>
+<h3 id="pattern-7-end-inspection-from-the-objects-own-blueprint">Pattern 7 — End Inspection from the Object&#8217;s Own Blueprint</h3>
+<p>A prop might want to trigger <code>EndInspect</code> itself (e.g., after a timed reveal animation finishes). Since the object side has no direct reference to the player component, route it through the <code>OnActionExecuted</code> delegate:</p>
+<pre class="diagram">// In the prop Blueprint actor:
+OnActionExecuted(ActionTag)
+  ├─ ActionTag == Inspect.Action.RevealComplete?
+  └─ YES → GetPlayerController → InspectComponent → EndInspect()</pre>
+</article>
+<nav class="toc" aria-labelledby="toc-title">
+  <h2 id="toc-title">On this page</h2>
+  <ol>
+    <li><a href="#1-overview">1. Overview</a></li>
+    <li><a href="#2-architecture">2. Architecture</a></li>
+    <li><a href="#3-quick-start">3. Quick Start</a></li>
+    <li><a href="#4-core-classes">4. Core Classes</a></li>
+    <li><a href="#5-delegates-reference">5. Delegates Reference</a></li>
+    <li><a href="#6-input-system-integration">6. Input System Integration</a></li>
+    <li><a href="#7-zoom-modes">7. Zoom Modes</a></li>
+    <li><a href="#8-scene-capture-integration">8. Scene Capture Integration</a></li>
+    <li><a href="#9-common-patterns-recipes">9. Common Patterns &amp; Recipes</a></li>
+  </ol>
+</nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2027 SuspectCrow</span>
+    <div class="social">
+      <a href="https://github.com/SuspectCrow">GitHub</a>
+      <a href="https://www.youtube.com/@SuspectCrow/videos">YouTube</a>
+      <a href="https://suspectcrow.itch.io/">itch.io</a>
+      <a href="https://www.instagram.com/suspectcrow/">Instagram</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
